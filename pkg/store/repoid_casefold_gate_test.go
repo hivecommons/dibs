@@ -172,20 +172,24 @@ type casefoldSite struct {
 // edited or moved to another function, so the old entry goes stale.
 func casefoldSiteKeys(fset *token.FileSet, file *ast.File, rel string) ([]casefoldSite, error) {
 	var sites []casefoldSite
+	// Count per (scope, expression) across the whole file, not per decl:
+	// separate package-level vars share <file-scope>, and a file may declare
+	// several init or _ functions, so identical sites there must not all be #1.
+	seen := map[string]int{}
 	for _, decl := range file.Decls {
 		scope := casefoldFileScope
 		if fn, ok := decl.(*ast.FuncDecl); ok {
 			scope = casefoldFuncName(fn)
 		}
-		seen := map[string]int{}
 		for _, n := range casefoldSites(decl) {
 			expr, err := casefoldPrint(fset, n)
 			if err != nil {
 				return nil, err
 			}
-			seen[expr]++
+			id := scope + "\x00" + expr
+			seen[id]++
 			sites = append(sites, casefoldSite{
-				key: fmt.Sprintf("%s:%s:%s#%d", rel, scope, expr, seen[expr]),
+				key: fmt.Sprintf("%s:%s:%s#%d", rel, scope, expr, seen[id]),
 				pos: n.Pos(),
 			})
 		}
@@ -442,6 +446,12 @@ var _ = byOwner[login]
 
 var login string
 
+var _ = byOwner[login]
+
+func init() { _ = byOwner[login] }
+
+func init() { _ = byOwner[login] }
+
 type Set[T comparable] struct{ m map[T]bool }
 
 type Val struct{ RepoID string }
@@ -476,6 +486,10 @@ func top(m map[string]bool, repoID string) {
 	}
 	want := []string{
 		"pkg/fixture/fixture.go:<file-scope>:byOwner[login]#1",
+		// Separate declarations sharing a scope name keep counting.
+		"pkg/fixture/fixture.go:<file-scope>:byOwner[login]#2",
+		"pkg/fixture/fixture.go:init:byOwner[login]#1",
+		"pkg/fixture/fixture.go:init:byOwner[login]#2",
 		"pkg/fixture/fixture.go:(*Set).Has:s.m[owner]#1",
 		// Multi-line expressions print on one line; function literals belong
 		// to their enclosing declaration.
@@ -494,9 +508,9 @@ func top(m map[string]bool, repoID string) {
 // expression, its function, or a new identical occurrence) needs re-review.
 func TestCasefoldAllowlistKeyInvariants(t *testing.T) {
 	const reviewed = "pkg/fixture/fixture.go:f:m[repoID]#1"
-	allowlist := map[string]string{reviewed: "fixture key is canonical"}
 	for _, tc := range []struct {
 		name, body            string
+		pinned                []string
 		wantHits              int
 		wantStale, wantNewKey string
 	}{
@@ -530,6 +544,12 @@ func TestCasefoldAllowlistKeyInvariants(t *testing.T) {
 			wantHits:   1,
 			wantNewKey: "pkg/fixture/fixture.go:f:m[repoID]#2",
 		},
+		{
+			name:     "second identical expression pinned",
+			body:     "func f(m map[string]bool, repoID string) {\n\tm[repoID] = true\n\tm[repoID] = false\n}\n",
+			pinned:   []string{"pkg/fixture/fixture.go:f:m[repoID]#2"},
+			wantHits: 0,
+		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			root := t.TempDir()
@@ -542,6 +562,10 @@ func TestCasefoldAllowlistKeyInvariants(t *testing.T) {
 			}
 			if err := os.WriteFile(filepath.Join(dir, "fixture.go"), []byte("package fixture\n\n"+tc.body), 0o600); err != nil {
 				t.Fatal(err)
+			}
+			allowlist := map[string]string{reviewed: "fixture key is canonical"}
+			for _, k := range tc.pinned {
+				allowlist[k] = "fixture key is canonical"
 			}
 			var logs []string
 			logf := func(format string, args ...any) { logs = append(logs, fmt.Sprintf(format, args...)) }
