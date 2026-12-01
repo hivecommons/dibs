@@ -20,7 +20,7 @@ set -eu
 repo=$1
 sha=$2
 : "${REQUIRED_WORKFLOWS:=CI,Docker,Go Security}"
-: "${ATTEMPTS:=20}"
+: "${ATTEMPTS:=12}"
 : "${INTERVAL:=15}"
 : "${GH:=gh}"
 
@@ -28,8 +28,13 @@ approved=" "
 i=0
 while [ "$i" -lt "$ATTEMPTS" ]; do
 	i=$((i + 1))
+	# "none" keeps the column filled: tab is IFS whitespace, so an empty
+	# field would shift the name into the conclusion on read.
 	rows=$("$GH" api "repos/${repo}/actions/runs?head_sha=${sha}&event=pull_request&per_page=100" \
-		--jq '.workflow_runs[] | [.id, .conclusion // "", .name] | @tsv')
+		--jq '.workflow_runs[] | [.id, (.conclusion // "none"), .name] | @tsv') || {
+		echo "::warning::listing runs on $sha failed (poll $i); retrying"
+		rows=
+	}
 	held=0
 	tab=$(printf '\t')
 	while IFS="$tab" read -r id conclusion name; do

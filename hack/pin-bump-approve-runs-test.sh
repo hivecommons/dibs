@@ -65,8 +65,8 @@ approvals() { cat "$STATE/approved" 2>/dev/null | tr '\n' ' ' | sed 's/ $//'; }
 setup late-held
 : >"$STATE/runs.1"
 { row 11 action_required CI; row 12 action_required Docker; row 13 action_required "Go Security"; row 14 action_required "FOSSA license scan"; } >"$STATE/runs.2"
-{ row 11 action_required CI; row 12 "" Docker; row 13 "" "Go Security"; row 14 "" "FOSSA license scan"; } >"$STATE/runs.3"
-{ row 11 "" CI; row 12 "" Docker; row 13 "" "Go Security"; row 14 "" "FOSSA license scan"; } >"$STATE/runs.4"
+{ row 11 action_required CI; row 12 none Docker; row 13 none "Go Security"; row 14 none "FOSSA license scan"; } >"$STATE/runs.3"
+{ row 11 none CI; row 12 none Docker; row 13 none "Go Security"; row 14 none "FOSSA license scan"; } >"$STATE/runs.4"
 run_case
 check "late held runs: exit 0" "$RC" 0
 check "late held runs: each approved once" "$(approvals)" \
@@ -76,7 +76,7 @@ check "late held runs: listing scoped to head and pull_request" \
 
 # 2. Nothing held (App path or already approved): no approvals, exit 0.
 setup none-held
-{ row 21 success CI; row 22 "" Docker; row 23 success "Go Security"; } >"$STATE/runs.1"
+{ row 21 success CI; row 22 none Docker; row 23 success "Go Security"; } >"$STATE/runs.1"
 run_case
 check "nothing held: exit 0" "$RC" 0
 check "nothing held: no approvals" "$(approvals)" ""
@@ -93,7 +93,7 @@ check "approval refused: error annotation" "$(echo "$OUT" | grep -c '^::error::c
 
 # 4. A required workflow never gets a run: fail after the polling budget.
 setup missing
-{ row 41 "" CI; row 42 "" Docker; } >"$STATE/runs.1"
+{ row 41 none CI; row 42 none Docker; } >"$STATE/runs.1"
 ATTEMPTS=3
 run_case
 unset ATTEMPTS
@@ -101,7 +101,27 @@ check "missing workflow: exit 1" "$RC" 1
 check "missing workflow: polled the full budget" "$(cat "$STATE/count")" 3
 check "missing workflow: names it" "$(echo "$OUT" | grep -c 'missing \[Go Security\]')" 1
 
-# 5. Bad usage.
+# 5. A failed listing (5xx, rate limit) uses the polling budget, not the step.
+setup transient
+{ row 51 none CI; row 52 none Docker; row 53 none "Go Security"; } >"$STATE/runs.2"
+cat >"$TMP/gh-flaky" <<'STUB'
+#!/bin/sh
+S=$STUB_STATE
+if [ ! -f "$S/failed-once" ]; then
+	: >"$S/failed-once"
+	echo 1 >"$S/count"
+	exit 1
+fi
+exec "$STUB_REAL_GH" "$@"
+STUB
+chmod +x "$TMP/gh-flaky"
+RC=0
+OUT=$(STUB_STATE=$STATE STUB_REAL_GH="$TMP/gh" GH="$TMP/gh-flaky" ATTEMPTS=5 INTERVAL=0 \
+	sh "$SCRIPT" "$REPO" "$SHA" 2>&1) || RC=$?
+check "transient listing failure: exit 0" "$RC" 0
+check "transient listing failure: warned" "$(echo "$OUT" | grep -c '^::warning::listing runs')" 1
+
+# 6. Bad usage.
 RC=0
 OUT=$(sh "$SCRIPT" only-one-arg 2>&1) || RC=$?
 check "usage: exit 2" "$RC" 2
