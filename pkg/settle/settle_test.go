@@ -51,6 +51,29 @@ func TestSettleWithFake(t *testing.T) {
 	}
 }
 
+// TestIssueBodyAttribution: only GitHub logins are @-mentioned, and a
+// "provider:sub" key never reaches the issue body.
+func TestIssueBodyAttribution(t *testing.T) {
+	for _, tc := range []struct{ author, display, want string }{
+		{"github:josh", "Josh Q", "**Idea by @josh** (Josh Q) via"},
+		{"github:josh", "github:josh", "**Idea by @josh** (josh) via"},
+		{"josh", "", "**Idea by @josh** (josh) via"},
+		{"gitlab:123", "Josh Q", "**Idea by Josh Q** via"},
+		{"gitlab:123", "gitlab:123", "**Idea by a Dibs member** via"},
+		{"gitlab:123", "", "**Idea by a Dibs member** via"},
+	} {
+		idea := testIdea()
+		idea.Author, idea.AuthorDisplay = tc.author, tc.display
+		body := IssueBody(idea)
+		if !strings.Contains(body, tc.want) {
+			t.Errorf("author %q display %q: body missing %q:\n%s", tc.author, tc.display, tc.want, body)
+		}
+		if strings.Contains(body, "gitlab") || strings.Contains(body, "github:") {
+			t.Errorf("author %q display %q: body leaks identity key:\n%s", tc.author, tc.display, body)
+		}
+	}
+}
+
 // TestSettleUnconfigured: nil settler / nil client → ErrNoGitHub, never a
 // panic.
 func TestSettleUnconfigured(t *testing.T) {
