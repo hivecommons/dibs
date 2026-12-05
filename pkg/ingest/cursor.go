@@ -16,14 +16,30 @@ import (
 // newest item; listing only reaches Ingester.Overlap behind it.
 const seenRetention = 30 * 24 * time.Hour
 
+// skipRetry is how long after its first skip an item holds the listing back,
+// so a permanently failing item cannot pin it forever.
+const skipRetry = 7 * 24 * time.Hour
+
 // Cursor is the persisted ingest state: which items were already submitted
 // (dedupe on the source's id), the newest item time (the next listing starts
-// there, minus Ingester.Overlap), and recent submission times (rate budget).
+// there, minus Ingester.Overlap), recent submission times (rate budget) and
+// skipped items still to be retried.
 type Cursor struct {
 	Newest    time.Time            `json:"newest,omitzero"`
 	Seen      map[string]time.Time `json:"seen"`
 	Submitted []time.Time          `json:"submitted,omitempty"`
+	Skipped   map[string]Skip      `json:"skipped,omitempty"`
 }
+
+// Skip is an item that could not be rendered into an idea yet.
+type Skip struct {
+	// When is the item's capture time; the listing reaches back to it.
+	When time.Time `json:"when"`
+	// First is when the item was first skipped.
+	First time.Time `json:"first"`
+}
+
+func (s Skip) retrying(now time.Time) bool { return now.Sub(s.First) <= skipRetry }
 
 // LoadCursor reads path; a missing file is an empty cursor.
 func LoadCursor(path string) (*Cursor, error) {
@@ -61,8 +77,41 @@ func (c *Cursor) markSubmitted(id string, when, now time.Time) {
 		when = now
 	}
 	c.Seen[id] = when
+	delete(c.Skipped, id)
 	c.advance(when, now)
 	c.Submitted = append(c.Submitted, now)
+}
+
+// markSkipped records that item id, captured at when, was skipped at now and
+// reports whether it is still within its retry window. An item with no
+// capture time cannot hold the listing back, so it is not recorded.
+func (c *Cursor) markSkipped(id string, when, now time.Time) bool {
+	if when.IsZero() {
+		return true
+	}
+	if s, ok := c.Skipped[id]; ok {
+		return s.retrying(now)
+	}
+	if when.After(now) {
+		when = now
+	}
+	if c.Skipped == nil {
+		c.Skipped = map[string]Skip{}
+	}
+	c.Skipped[id] = Skip{When: when, First: now}
+	return true
+}
+
+// oldestRetry is the capture time of the oldest skipped item still within its
+// retry window (zero if none).
+func (c *Cursor) oldestRetry(now time.Time) time.Time {
+	var oldest time.Time
+	for _, s := range c.Skipped {
+		if s.retrying(now) && (oldest.IsZero() || s.When.Before(oldest)) {
+			oldest = s.When
+		}
+	}
+	return oldest
 }
 
 // advance moves Newest forward to when (clamped to now) and reports whether
@@ -78,8 +127,9 @@ func (c *Cursor) advance(when, now time.Time) bool {
 	return true
 }
 
-// prune forgets submission times older than a day and seen ids well behind
-// the newest item, so the file stays small.
+// prune forgets submission times older than a day, and seen ids and expired
+// skips well behind both the newest item and any item still being retried (the
+// listing reaches back to it), so the file stays small.
 func (c *Cursor) prune(now time.Time) {
 	kept := c.Submitted[:0]
 	for _, t := range c.Submitted {
@@ -88,9 +138,20 @@ func (c *Cursor) prune(now time.Time) {
 		}
 	}
 	c.Submitted = kept
+	floor := c.Newest
+	if t := c.oldestRetry(now); !t.IsZero() && t.Before(floor) {
+		floor = t
+	}
 	for id, t := range c.Seen {
-		if c.Newest.Sub(t) > seenRetention {
+		if floor.Sub(t) > seenRetention {
 			delete(c.Seen, id)
+		}
+	}
+	// Expired skips are kept as long as seen ids, so that listing one again
+	// does not restart its retry window.
+	for id, s := range c.Skipped {
+		if !s.retrying(now) && floor.Sub(s.When) > seenRetention {
+			delete(c.Skipped, id)
 		}
 	}
 }
