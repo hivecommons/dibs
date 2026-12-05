@@ -378,7 +378,9 @@ different `$HOME`, so a service account can keep its token store under, say,
 
 Each recording is submitted once: its Plaud id is recorded in the cursor file
 right after the submission succeeds. Recordings with no summary or transcript
-yet are retried on the next run. Long transcripts are fetched page by page
+yet are retried on the next run: the cursor file remembers them and the
+listing reaches back to them, even after newer recordings are submitted, for
+7 days from the first skip. Long transcripts are fetched page by page
 (following the server's `next_cursor`). When the budget is used up the run
 logs `budget_exhausted=true`; when Dibs answers HTTP 429 it logs
 `rate_limited=true`; either way the run stops and the remaining recordings

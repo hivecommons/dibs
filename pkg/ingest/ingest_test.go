@@ -195,3 +195,71 @@ func TestRunDefaultsAndLoop(t *testing.T) {
 		t.Fatalf("log = %s", buf.String())
 	}
 }
+
+// sinceSource drops items older than since, as the real sources do.
+type sinceSource struct{ fakeSource }
+
+func (s *sinceSource) List(ctx context.Context, since time.Time) ([]Item, error) {
+	all, err := s.fakeSource.List(ctx, since)
+	var out []Item
+	for _, it := range all {
+		if !it.When().Before(since) {
+			out = append(out, it)
+		}
+	}
+	return out, err
+}
+
+func TestRunOnceRetriesSkippedItemBehindNewerOnes(t *testing.T) {
+	old := testNow.Add(-48 * time.Hour)
+	broken := fakeItem{id: "a", when: old, err: errors.New("not ready")}
+	src := &sinceSource{fakeSource{items: []Item{broken, fakeItem{id: "b", when: testNow.Add(-time.Hour)}}}}
+	sink := &recordSink{}
+	in := newTestIngester(t, src, sink)
+	for range 2 {
+		if res, err := in.RunOnce(context.Background()); err != nil || res.Skipped != 1 {
+			t.Fatalf("res=%+v err=%v, want the skipped item listed again", res, err)
+		}
+	}
+	src.items[0] = fakeItem{id: "a", when: old}
+	res, err := in.RunOnce(context.Background())
+	if err != nil || res.Submitted != 1 || len(sink.ideas) != 2 || sink.ideas[1].Title != "a" {
+		t.Fatalf("res=%+v err=%v ideas=%+v, want a submitted once ready", res, err, sink.ideas)
+	}
+	cur, err := LoadCursor(in.CursorPath)
+	if err != nil || len(cur.Skipped) != 0 {
+		t.Fatalf("skipped = %v, %v; want none left", cur.Skipped, err)
+	}
+}
+
+func TestRunOnceStopsHoldingBackForBrokenItem(t *testing.T) {
+	old := testNow.Add(-6 * 24 * time.Hour)
+	mark := testNow.Add(-time.Minute)
+	src := &watermarkSource{fakeSource: fakeSource{items: []Item{
+		fakeItem{id: "broken", when: old, err: errors.New("never ready")},
+	}}, mark: mark}
+	in := newTestIngester(t, src, &recordSink{})
+	now := testNow
+	in.Now = func() time.Time { return now }
+	if _, err := in.RunOnce(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	now = testNow.Add(skipRetry + time.Hour)
+	for range 2 {
+		if _, err := in.RunOnce(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if want := mark.Add(-2 * time.Hour); !src.since[2].Equal(want) {
+		t.Fatalf("since = %v, want %v once the retry window passed", src.since[2], want)
+	}
+}
+
+func TestRunOnceSkipSaveError(t *testing.T) {
+	src := &fakeSource{items: []Item{fakeItem{id: "broken", when: testNow, err: errors.New("not ready")}}}
+	in := newTestIngester(t, src, &recordSink{})
+	src.onList = func() { _ = os.MkdirAll(in.CursorPath, 0o700) }
+	if _, err := in.RunOnce(context.Background()); err == nil {
+		t.Fatal("unwritable cursor: want error")
+	}
+}

@@ -40,7 +40,8 @@ type Item interface {
 	ID() string
 	// When is the item's capture time (zero if unknown).
 	When() time.Time
-	// Idea renders the idea; an error skips the item for this run only.
+	// Idea renders the idea; an error skips the item, which later runs retry
+	// (see Cursor.Skipped).
 	Idea(ctx context.Context) (Idea, error)
 }
 
@@ -136,7 +137,8 @@ func (in *Ingester) open(ctx context.Context) (Source, error) {
 
 // RunOnce lists items since the cursor and submits each unseen one, oldest
 // first. The cursor is saved after every submission, so a crash never
-// resubmits. A 429 or an exhausted local budget stops the batch without
+// resubmits. Skipped items keep the listing reaching back to them for a
+// bounded time. A 429 or an exhausted local budget stops the batch without
 // error; the rest is picked up next run.
 func (in *Ingester) RunOnce(ctx context.Context) (Result, error) {
 	var res Result
@@ -162,6 +164,9 @@ func (in *Ingester) RunOnce(ctx context.Context) (Result, error) {
 		}
 		since = now.Add(-time.Duration(days) * 24 * time.Hour)
 	}
+	if t := cur.oldestRetry(now); !t.IsZero() && t.Add(-in.Overlap).Before(since) {
+		since = t.Add(-in.Overlap)
+	}
 	items, err := src.List(ctx, since)
 	if err != nil {
 		return res, err
@@ -169,6 +174,8 @@ func (in *Ingester) RunOnce(ctx context.Context) (Result, error) {
 	sort.SliceStable(items, func(i, j int) bool { return items[i].When().Before(items[j].When()) })
 	name := in.name()
 	stopped := false
+	// retrying is set when a skipped item must hold the watermark back.
+	retrying := false
 	for _, it := range items {
 		id := it.ID()
 		if _, ok := cur.Seen[id]; ok {
@@ -190,6 +197,15 @@ func (in *Ingester) RunOnce(ctx context.Context) (Result, error) {
 		if err != nil {
 			in.log().Warn(name+" item skipped", "id", id, "err", err)
 			res.Skipped++
+			if cur.markSkipped(id, it.When(), now) {
+				retrying = true
+			}
+			// Saved at once: a later error must not lose the retry.
+			if !in.DryRun {
+				if err := cur.Save(in.CursorPath); err != nil {
+					return res, err
+				}
+			}
 			continue
 		}
 		idea.Tags = in.Tags
@@ -214,7 +230,7 @@ func (in *Ingester) RunOnce(ctx context.Context) (Result, error) {
 		res.Submitted++
 		in.log().Info(name+" item submitted", "id", id, "title", idea.Title)
 	}
-	if w, ok := src.(Watermarker); ok && !stopped && !in.DryRun && res.Skipped == 0 {
+	if w, ok := src.(Watermarker); ok && !stopped && !in.DryRun && !retrying {
 		if cur.advance(w.Watermark(), now) {
 			if err := cur.Save(in.CursorPath); err != nil {
 				return res, err

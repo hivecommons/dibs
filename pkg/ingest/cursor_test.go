@@ -148,3 +148,18 @@ func TestCursorAdvance(t *testing.T) {
 		t.Fatal("advance to the same time reported a move")
 	}
 }
+
+func TestCursorPruneKeepsSeenWithinRetryReach(t *testing.T) {
+	now := time.Date(2026, 11, 11, 12, 0, 0, 0, time.UTC)
+	old := now.Add(-2 * seenRetention)
+	c := &Cursor{Newest: now, Seen: map[string]time.Time{"after": old.Add(time.Hour)}}
+	c.markSkipped("broken", old, now)
+	c.prune(now)
+	if _, ok := c.Seen["after"]; !ok {
+		t.Fatal("prune dropped an id the listing still reaches; it would be resubmitted")
+	}
+	c.prune(now.Add(skipRetry + time.Hour))
+	if len(c.Seen) != 0 || len(c.Skipped) != 0 {
+		t.Fatalf("seen=%v skipped=%v, want both pruned after the retry window", c.Seen, c.Skipped)
+	}
+}
