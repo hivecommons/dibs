@@ -208,7 +208,7 @@ func IssueTitle(idea *store.Idea) string {
 func attribution(idea *store.Idea) string {
 	display := idea.AuthorDisplay
 	// Callers store the identity key as the display name when the hub has none.
-	if display == idea.Author {
+	if strings.EqualFold(display, idea.Author) {
 		display = ""
 	}
 	if login, ok := githubLogin(idea.Author); ok {
