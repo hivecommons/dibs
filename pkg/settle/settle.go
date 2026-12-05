@@ -201,15 +201,32 @@ func IssueTitle(idea *store.Idea) string {
 	return "💡 " + idea.Title
 }
 
+// attribution renders the author credit, closing the bold span IssueBody
+// opens. Only GitHub logins are @-mentioned: GitHub would read a
+// "provider:sub" key as a mention of the unrelated account "provider", so
+// that raw key is never printed.
+func attribution(idea *store.Idea) string {
+	display := idea.AuthorDisplay
+	// Callers store the identity key as the display name when the hub has none.
+	if display == idea.Author {
+		display = ""
+	}
+	if login, ok := githubLogin(idea.Author); ok {
+		if display == "" {
+			display = login
+		}
+		return fmt.Sprintf("@%s** (%s)", login, display)
+	}
+	if display == "" {
+		display = "a Dibs member"
+	}
+	return display + "**"
+}
+
 // IssueBody builds the settled issue's body: attribution, TLDR, full text.
 func IssueBody(idea *store.Idea) string {
-	handle := idea.Author
-	display := idea.AuthorDisplay
-	if display == "" {
-		display = handle
-	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "> 💡 **Idea by @%s** (%s) via [Dibs](https://dibs.hivecommons.dev) — creators get credit, agents do the work, projects take the bow.\n\n", handle, display)
+	fmt.Fprintf(&b, "> 💡 **Idea by %s via [Dibs](https://dibs.hivecommons.dev) — creators get credit, agents do the work, projects take the bow.\n\n", attribution(idea))
 	if idea.TLDR != "" {
 		fmt.Fprintf(&b, "**TLDR:** %s\n\n---\n\n", idea.TLDR)
 	}
