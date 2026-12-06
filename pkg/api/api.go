@@ -640,9 +640,9 @@ func (a *API) handleListRepos(w http.ResponseWriter, r *http.Request) {
 	id := identity(r)
 	switch scope := r.URL.Query().Get("scope"); scope {
 	case "", "accepting":
-		writeJSON(w, http.StatusOK, a.Registry.List(true))
+		writeJSON(w, http.StatusOK, registry.PublicProfiles(a.Registry.List(true)))
 	case "all":
-		writeJSON(w, http.StatusOK, a.Registry.List(false))
+		writeJSON(w, http.StatusOK, registry.PublicProfiles(a.Registry.List(false)))
 	case "mine":
 		writeJSON(w, http.StatusOK, a.Registry.ListByOwner(id.Username))
 	default:

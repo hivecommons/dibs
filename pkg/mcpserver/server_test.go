@@ -283,3 +283,18 @@ func TestSubmitIdeaURLHonorsForwardedProto(t *testing.T) {
 		t.Fatalf("URL = %q, want https scheme and host %q", got, host)
 	}
 }
+
+func TestListReposHidesPassedIdeas(t *testing.T) {
+	tls := newTestTools(t)
+	reg := tls.cfg.Registry
+	if err := reg.AddPassedIdea("kubestellar/dibs", "alice", "secret-idea-id"); err != nil {
+		t.Fatalf("AddPassedIdea: %v", err)
+	}
+	_, out, err := tls.listRepos(context.Background(), callReq(""), listReposInput{})
+	if err != nil {
+		t.Fatalf("listRepos: %v", err)
+	}
+	if len(out.Repos) != 1 || len(out.Repos[0].PassedIdeas) != 0 {
+		t.Fatalf("listRepos leaked passedIdeas: %+v", out.Repos)
+	}
+}

@@ -83,6 +83,21 @@ func (rp *RepoProfile) HasPassed(ideaID string) bool {
 	return false
 }
 
+// Public returns the profile as non-owners may see it: without PassedIdeas,
+// which is the owner's own history and can name private ideas.
+func (rp RepoProfile) Public() RepoProfile {
+	rp.PassedIdeas = nil
+	return rp
+}
+
+// PublicProfiles applies Public to every profile, in place.
+func PublicProfiles(repos []RepoProfile) []RepoProfile {
+	for i := range repos {
+		repos[i] = repos[i].Public()
+	}
+	return repos
+}
+
 // ErrNotFound is returned when a repo profile does not exist.
 var ErrNotFound = errors.New("registry: repo not found")
 

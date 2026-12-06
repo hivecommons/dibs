@@ -353,7 +353,7 @@ func (t *tools) ownedBy(viewer string) func(repoID string) bool {
 func (t *tools) listRepos(ctx context.Context, _ *mcpsdk.CallToolRequest, _ listReposInput) (*mcpsdk.CallToolResult, listReposOutput, error) {
 	_, cancel := context.WithTimeout(ctx, toolTimeout)
 	defer cancel()
-	return nil, listReposOutput{Repos: t.cfg.Registry.List(false)}, nil
+	return nil, listReposOutput{Repos: registry.PublicProfiles(t.cfg.Registry.List(false))}, nil
 }
 
 func (t *tools) identity(ctx context.Context, req *mcpsdk.CallToolRequest) (*auth.Identity, error) {
