@@ -269,7 +269,7 @@ func TestListRecordingsErrors(t *testing.T) {
 
 func TestBuildIdea(t *testing.T) {
 	r := Recording{ID: "a", Name: "Idea"}
-	tools := &fakeTools{notes: map[string]string{"a": `[{"data_content":"note"}]`, "empty": " "}, transcripts: map[string]string{"empty": "[]"}}
+	tools := &fakeTools{notes: map[string]string{"a": `[{"data_content":"note"}]`, "empty": " "}, transcripts: map[string]string{"a": "[]", "empty": "[]"}}
 	idea, err := buildIdea(context.Background(), tools, r, []string{"plaud"})
 	if err != nil || idea.Title != "Idea" || !strings.Contains(idea.Description, "note") || strings.Contains(idea.Description, "## Transcript") || idea.Tags[0] != "plaud" {
 		t.Fatalf("note only: %+v, %v", idea, err)

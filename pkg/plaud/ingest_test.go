@@ -126,6 +126,68 @@ func TestRunOnceSkipsRecordingsWithoutContent(t *testing.T) {
 	}
 }
 
+func TestRunOnceRetriesWhenOneFetchFails(t *testing.T) {
+	for _, failing := range []string{"note", "transcript"} {
+		t.Run(failing, func(t *testing.T) {
+			tools := threeRecordings(t)
+			m := tools.notes
+			if failing == "transcript" {
+				m = tools.transcripts
+			}
+			saved := m["r1"]
+			delete(m, "r1")
+			sink := &fakeSink{}
+			in := newIngester(t, tools, sink)
+			res, err := in.RunOnce(context.Background())
+			if err != nil || res.Submitted != 2 || res.Skipped != 1 || titles(sink.ideas) != "Second,Third" {
+				t.Fatalf("res=%+v err=%v titles=%q", res, err, titles(sink.ideas))
+			}
+			m["r1"] = saved
+			res, err = in.RunOnce(context.Background())
+			if err != nil || res.Submitted != 1 || len(sink.ideas) != 3 {
+				t.Fatalf("retry: res=%+v err=%v", res, err)
+			}
+			if d := sink.ideas[2].Description; !strings.Contains(d, "n1") || !strings.Contains(d, "t1") {
+				t.Fatalf("retried description = %q, want note and transcript", d)
+			}
+		})
+	}
+}
+
+func TestRunOnceSubmitsPartialAfterRetryWindow(t *testing.T) {
+	for name, start := range map[string]string{"timed": "2026-11-11T06:00:00Z", "untimed": ""} {
+		t.Run(name, func(t *testing.T) {
+			tools := &fakeTools{
+				pages: []string{filesJSON(t,
+					map[string]any{"id": "r1", "name": "First", "start_at": start},
+					map[string]any{"id": "r2", "name": "Second", "start_at": "2026-11-11T08:00:00Z"},
+				)},
+				notes:       map[string]string{"r1": `[{"data_content":"n1"}]`, "r2": `[{"data_content":"n2"}]`},
+				transcripts: map[string]string{"r2": "[]"},
+			}
+			sink := &fakeSink{}
+			in := newIngester(t, tools, sink)
+			now := testNow
+			in.Now = func() time.Time { return now }
+			for _, after := range []time.Duration{0, 6 * 24 * time.Hour} {
+				now = testNow.Add(after)
+				res, err := in.RunOnce(context.Background())
+				if err != nil || res.Skipped != 1 || titles(sink.ideas) != "Second" {
+					t.Fatalf("after %v: res=%+v err=%v titles=%q", after, res, err, titles(sink.ideas))
+				}
+			}
+			now = testNow.Add(8 * 24 * time.Hour)
+			res, err := in.RunOnce(context.Background())
+			if err != nil || res.Submitted != 1 || res.Skipped != 0 || titles(sink.ideas) != "Second,First" {
+				t.Fatalf("expired: res=%+v err=%v titles=%q", res, err, titles(sink.ideas))
+			}
+			if !strings.Contains(sink.ideas[1].Description, "n1") {
+				t.Fatalf("partial description = %q", sink.ideas[1].Description)
+			}
+		})
+	}
+}
+
 func TestRunOnceStopsAtLocalBudget(t *testing.T) {
 	sink := &fakeSink{}
 	in := newIngester(t, threeRecordings(t), sink)

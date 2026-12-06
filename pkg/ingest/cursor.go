@@ -37,6 +37,9 @@ type Skip struct {
 	When time.Time `json:"when"`
 	// First is when the item was first skipped.
 	First time.Time `json:"first"`
+	// Partial marks an item with a partial result still to be submitted once
+	// its retry window ends (see PartialError).
+	Partial bool `json:"partial,omitempty"`
 }
 
 func (s Skip) retrying(now time.Time) bool { return now.Sub(s.First) <= skipRetry }
@@ -102,12 +105,29 @@ func (c *Cursor) markSkipped(id string, when, now time.Time) bool {
 	return true
 }
 
-// oldestRetry is the capture time of the oldest skipped item still within its
-// retry window (zero if none).
+// markPartial flags the recorded skip of item id as having a partial result.
+func (c *Cursor) markPartial(id string) {
+	if s, ok := c.Skipped[id]; ok {
+		s.Partial = true
+		c.Skipped[id] = s
+	}
+}
+
+// retryExpired reports whether item id was skipped and its retry window has
+// ended.
+func (c *Cursor) retryExpired(id string, now time.Time) bool {
+	s, ok := c.Skipped[id]
+	return ok && !s.retrying(now)
+}
+
+// oldestRetry is the capture time of the oldest skipped item the listing must
+// still reach (zero if none): one within its retry window, or a partial one
+// for one more window, so that its partial result can be submitted.
 func (c *Cursor) oldestRetry(now time.Time) time.Time {
 	var oldest time.Time
 	for _, s := range c.Skipped {
-		if s.retrying(now) && (oldest.IsZero() || s.When.Before(oldest)) {
+		listed := s.retrying(now) || s.Partial && now.Sub(s.First) <= 2*skipRetry
+		if listed && (oldest.IsZero() || s.When.Before(oldest)) {
 			oldest = s.When
 		}
 	}
