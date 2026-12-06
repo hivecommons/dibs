@@ -113,7 +113,8 @@ func (a *API) handleIdeaMatches(w http.ResponseWriter, r *http.Request) {
 		if err != nil {
 			continue // repo vanished from the registry since scoring
 		}
-		views = append(views, matchView{Repo: rp, Score: m.Score, Reason: m.Reason, ByLLM: m.ByLLM})
+		public := rp.Public()
+		views = append(views, matchView{Repo: &public, Score: m.Score, Reason: m.Reason, ByLLM: m.ByLLM})
 	}
 	cncfViews := cncf[:0]
 	for _, m := range cncf {
