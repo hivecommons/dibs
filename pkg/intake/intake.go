@@ -826,9 +826,10 @@ func StripTags(s string) string {
 var htmlSkippedElements = []string{"script", "style", "noscript", "template"}
 
 // StripRTF reduces RTF to its text, dropping control words and the groups
-// rtfSkippedDestination reports. The control symbols \~ and \_ yield U+00A0
-// and U+2011, \ before a line break yields a newline, and \- and any other
-// symbol yield nothing. \uN yields its Unicode character; an \'xx byte
+// rtfSkippedDestination reports. A raw CR or LF is source formatting and yields
+// nothing. The control symbols \~ and \_ yield U+00A0 and U+2011, \ before a
+// line break yields a newline, and \- and any other symbol yield nothing. The
+// control words in rtfCharacterWords yield their Unicode character. \uN yields its Unicode character; an \'xx byte
 // >= 0x80 is decoded in the code page of the document-level \ansicpgN, or
 // Windows-1252 when there is none. Per-font \fcharset is not honoured, and a
 // code page rtfCodepageDecoder cannot decode, such as the double-byte
@@ -944,6 +945,13 @@ func StripRTF(s string) string {
 					b.WriteRune(r)
 				}
 				for k := 0; k < ucSkip && i < len(s); k++ {
+					// Raw line breaks are not part of the fallback.
+					for i < len(s) && (s[i] == '\r' || s[i] == '\n') {
+						i++
+					}
+					if i >= len(s) {
+						break
+					}
 					if s[i] == '\\' && i+3 < len(s) && s[i+1] == '\'' {
 						i += 4
 					} else if s[i] != '\\' && s[i] != '{' && s[i] != '}' {
@@ -955,8 +963,14 @@ func StripRTF(s string) string {
 			case "par", "line", "sect", "page":
 				b.WriteByte('\n')
 			default:
-				b.WriteByte(' ')
+				if r, ok := rtfCharacterWords[word]; ok {
+					b.WriteRune(r)
+				} else {
+					b.WriteByte(' ')
+				}
 			}
+		case '\r', '\n':
+			i++
 		default:
 			r, size := utf8.DecodeRuneInString(s[i:])
 			b.WriteRune(r)
@@ -964,6 +978,13 @@ func StripRTF(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// rtfCharacterWords are the control words that stand for one character.
+var rtfCharacterWords = map[string]rune{
+	"lquote": '\u2018', "rquote": '\u2019',
+	"ldblquote": '\u201c', "rdblquote": '\u201d',
+	"endash": '\u2013', "emdash": '\u2014', "bullet": '\u2022',
 }
 
 var windows1252High = [32]rune{
