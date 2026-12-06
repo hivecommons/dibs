@@ -34,6 +34,19 @@ type Idea struct {
 	Tags        []string
 }
 
+// PartialError is returned by Item.Idea when only part of the item could be
+// fetched. The item is retried like any skipped one; if it still fails this
+// way once its retry window has ended, Idea is submitted as is.
+type PartialError struct {
+	Idea Idea
+	Err  error
+}
+
+func (e *PartialError) Error() string { return "partial item: " + e.Err.Error() }
+
+// Unwrap returns the fetch error.
+func (e *PartialError) Unwrap() error { return e.Err }
+
 // Item is one candidate idea listed by a Source.
 type Item interface {
 	// ID is the source's stable id, used to dedupe across runs.
@@ -41,7 +54,7 @@ type Item interface {
 	// When is the item's capture time (zero if unknown).
 	When() time.Time
 	// Idea renders the idea; an error skips the item, which later runs retry
-	// (see Cursor.Skipped).
+	// (see Cursor.Skipped and PartialError).
 	Idea(ctx context.Context) (Idea, error)
 }
 
@@ -194,11 +207,25 @@ func (in *Ingester) RunOnce(ctx context.Context) (Result, error) {
 			break
 		}
 		idea, err := it.Idea(ctx)
+		var partial *PartialError
+		isPartial := errors.As(err, &partial)
+		if isPartial && cur.retryExpired(id, now) {
+			in.log().Warn(name+" item still incomplete after the retry window; using the partial result", "id", id, "err", err)
+			idea, err = partial.Idea, nil
+		}
 		if err != nil {
 			in.log().Warn(name+" item skipped", "id", id, "err", err)
 			res.Skipped++
-			if cur.markSkipped(id, it.When(), now) {
+			when := it.When()
+			if isPartial && when.IsZero() {
+				// Recorded anyway, so that its retry window can end.
+				when = now
+			}
+			if cur.markSkipped(id, when, now) {
 				retrying = true
+			}
+			if isPartial {
+				cur.markPartial(id)
 			}
 			// Saved at once: a later error must not lose the retry.
 			if !in.DryRun {

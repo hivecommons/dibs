@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/hivecommons/dibs/pkg/ingest"
 	"github.com/hivecommons/dibs/pkg/store"
 )
 
@@ -274,7 +275,8 @@ func nextCursor(text string) string {
 
 // fetchTranscript walks get_transcript pages via next_cursor and joins the
 // rendered utterances. It stops early once the text already exceeds the
-// idea body cap, since ideaDescription truncates there anyway.
+// idea body cap, since ideaDescription truncates there anyway. On error it
+// also returns the text of the pages already read.
 func fetchTranscript(ctx context.Context, tools Tools, id string) (string, error) {
 	var b strings.Builder
 	cursor := ""
@@ -285,7 +287,7 @@ func fetchTranscript(ctx context.Context, tools Tools, id string) (string, error
 		}
 		text, err := tools.CallTool(ctx, "get_transcript", args)
 		if err != nil {
-			return "", err
+			return b.String(), err
 		}
 		if part := renderText(text); part != "" {
 			if b.Len() > 0 {
@@ -302,19 +304,26 @@ func fetchTranscript(ctx context.Context, tools Tools, id string) (string, error
 }
 
 // buildIdea fetches the note and transcript for r and renders the idea.
-// A recording whose note and transcript both fail or are empty is reported
-// as an error so it is retried later rather than marked as seen.
+// A recording whose note or transcript fetch fails, or whose note and
+// transcript are both empty, is reported as an error so it is retried later
+// rather than marked as seen. If one fetch failed but there is some content,
+// the error is an *ingest.PartialError carrying it.
 func buildIdea(ctx context.Context, tools Tools, r Recording, tags []string) (Idea, error) {
 	note, noteErr := tools.CallTool(ctx, "get_note", map[string]any{"file_id": r.ID})
 	transcript, trErr := fetchTranscript(ctx, tools, r.ID)
-	if noteErr != nil && trErr != nil {
-		return Idea{}, errors.Join(noteErr, trErr)
-	}
+	fetchErr := errors.Join(noteErr, trErr)
 	note = renderText(note)
 	if note == "" && transcript == "" {
+		if fetchErr != nil {
+			return Idea{}, fetchErr
+		}
 		return Idea{}, errNotReady
 	}
-	return Idea{Title: ideaTitle(r), Description: ideaDescription(r, note, transcript), Tags: tags}, nil
+	idea := Idea{Title: ideaTitle(r), Description: ideaDescription(r, note, transcript), Tags: tags}
+	if fetchErr != nil {
+		return Idea{}, &ingest.PartialError{Idea: idea, Err: fetchErr}
+	}
+	return idea, nil
 }
 
 func ideaTitle(r Recording) string {
