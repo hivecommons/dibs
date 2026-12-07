@@ -428,7 +428,10 @@ func (r *Registry) Get(repoID string) (*RepoProfile, error) {
 	return &cp, nil
 }
 
-// List returns all profiles; if acceptingOnly, just those opted in.
+// List returns all profiles; if acceptingOnly, just those opted in. Each
+// profile is its Public view: listings reach non-owners, so owner-only fields
+// are dropped here rather than at every call site. Owner reads go through
+// ListByOwner or Get.
 func (r *Registry) List(acceptingOnly bool) []RepoProfile {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
@@ -437,7 +440,7 @@ func (r *Registry) List(acceptingOnly bool) []RepoProfile {
 		if acceptingOnly && !rp.AcceptingIdeas {
 			continue
 		}
-		out = append(out, *rp)
+		out = append(out, rp.Public())
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RepoID < out[j].RepoID })
 	return out
