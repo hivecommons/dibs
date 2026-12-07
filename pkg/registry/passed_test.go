@@ -59,3 +59,29 @@ func TestAddPassedIdea(t *testing.T) {
 		t.Fatal("passed idea lost after reopen")
 	}
 }
+
+func TestListOmitsPassedIdeas(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	if err := r.Merge([]RepoProfile{{RepoID: "org/repo", HiveID: "h", Owner: "alice", AcceptingIdeas: true}}); err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if err := r.AddPassedIdea("org/repo", "alice", "idea-1"); err != nil {
+		t.Fatalf("AddPassedIdea: %v", err)
+	}
+	for _, acceptingOnly := range []bool{false, true} {
+		got := r.List(acceptingOnly)
+		if len(got) != 1 {
+			t.Fatalf("List(%v) len = %d, want 1", acceptingOnly, len(got))
+		}
+		if got[0].PassedIdeas != nil {
+			t.Fatalf("List(%v) carried PassedIdeas %v", acceptingOnly, got[0].PassedIdeas)
+		}
+	}
+	// Owner reads keep the field.
+	if owned := r.ListByOwner("alice"); len(owned) != 1 || !owned[0].HasPassed("idea-1") {
+		t.Fatalf("ListByOwner lost PassedIdeas: %+v", owned)
+	}
+	if rp, err := r.Get("org/repo"); err != nil || !rp.HasPassed("idea-1") {
+		t.Fatalf("Get lost PassedIdeas: %+v, %v", rp, err)
+	}
+}
