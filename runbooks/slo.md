@@ -11,7 +11,7 @@ Kubernetes, and from the periodic `metrics` JSON log lines emitted by
 |---|---|---|---|
 | Availability | Share of time at least one pod is Ready (`/readyz` 200) | Kubernetes pod Ready condition; `dibs_http_requests_total{route_group="readyz",status_class="5xx"}` | 99.5% |
 | Request success | Share of requests not answered `5xx` | `dibs_http_requests_total` (`status_class="5xx"` over all), or `metrics http` log lines | 99.5% |
-| Latency | Average `avg_ms` for API routes stays under 500 ms in each 5-minute flush | `metrics http` log lines, `avg_ms` | 99% of flushes |
+| Latency | Average `avg_ms` for API routes stays under 500 ms in each 5-minute flush | `dibs_http_request_duration_seconds` (`_sum` / `_count`), or `metrics http` log lines, `avg_ms` | 99% of flushes |
 
 Probe semantics: `/healthz` is liveness only (process is up). `/readyz`
 checks that the store's data directory is accessible and writable, which is
@@ -26,6 +26,21 @@ Counters are cumulative since process start (never reset), so use `rate` or
 1 - sum(rate(dibs_http_requests_total{status_class="5xx"}[30d]))
       / sum(rate(dibs_http_requests_total[30d]))
 ```
+
+Latency: the histogram's `_sum` and `_count` give the same per-window
+average as `avg_ms`. Share of 5-minute windows, per API route group, whose
+average stays under 500 ms (windows with no requests are left out, as they
+produce no log line either):
+
+```
+avg_over_time((
+  (sum by (route_group) (rate(dibs_http_request_duration_seconds_sum{route_group=~"api/.*"}[5m]))
+     / (sum by (route_group) (rate(dibs_http_request_duration_seconds_count{route_group=~"api/.*"}[5m])) > 0))
+  < bool 0.5
+)[30d:5m])
+```
+
+The `DibsHighLatencyP95` alert reads the same histogram's buckets.
 
 Background jobs: `dibs_background_job_runs_total{job,result}` and
 `time() - dibs_background_job_last_success_timestamp_seconds{job}` for
