@@ -61,17 +61,26 @@ spec:
         # Thresholds are per job: registry_sync runs every registrySyncInterval
         # (5m, cmd/dibs/main.go) and catalog_refresh every catalog.RefreshInterval
         # (7d). A skipped weekly refresh does not update the last-success gauge.
+        # history_backfill and news_refresh are due once per repo per UTC day.
+        # Their gauge is per job, not per repo, so any repo succeeding resets it:
+        # this fires only when every repo stops succeeding (for example a
+        # GitHub rate limit, whose skips are not counted as errors), never for
+        # one bad repo. 2d covers a missed day plus ghrate.MaxBackoff (6h).
         - alert: DibsBackgroundJobStale
           expr: |
             (time() - dibs_background_job_last_success_timestamp_seconds{job="registry_sync"} > 3600)
               or
             (time() - dibs_background_job_last_success_timestamp_seconds{job="catalog_refresh"} > 8 * 24 * 3600)
+              or
+            (time() - dibs_background_job_last_success_timestamp_seconds{job="history_backfill"} > 2 * 24 * 3600)
+              or
+            (time() - dibs_background_job_last_success_timestamp_seconds{job="news_refresh"} > 2 * 24 * 3600)
           for: 5m
           labels:
             severity: warning
           annotations:
             runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#5-background-job-alerts
-            summary: Dibs background job {{ $labels.job }} has not succeeded within its staleness threshold (1h for registry_sync, 8d for catalog_refresh).
+            summary: Dibs background job {{ $labels.job }} has not succeeded within its staleness threshold (1h for registry_sync, 8d for catalog_refresh, 2d for history_backfill and news_refresh).
         - alert: DibsMatchLLMErrorRatio
           expr: |
             sum by (op) (increase(dibs_match_llm_calls_total{outcome="llm_error"}[30m]))
