@@ -320,6 +320,23 @@ In Claude Code and Claude Desktop the prompt appears as a slash command once
 the connector is added. Clients that do not surface prompts in their UI can
 still call `prompts/get` directly.
 
+## Install the `dibs` CLI
+
+The browser and the MCP connectors need nothing installed. The voice-capture
+pollers below (`dibs ingest plaud`, `dibs ingest wisprflow`) run on your own
+machine and need the `dibs` binary. There are no prebuilt release binaries
+yet, so install it with Go 1.27 or newer:
+
+```sh
+go install github.com/hivecommons/dibs/cmd/dibs@latest
+```
+
+This puts `dibs` in `$(go env GOPATH)/bin` (or `$GOBIN`); add that folder to
+your `PATH`, or copy it to `/usr/local/bin`, where the launchd example below
+expects it. The ingest commands submit to `https://dibs.hivecommons.dev` by
+default (`--server` or `$DIBS_URL` to change it) and read your hub token from
+`$DIBS_TOKEN` (see [Token](#token)).
+
 ## Capture voice notes from a Plaud recorder
 
 `dibs ingest plaud` turns Plaud Note / Note Pro recordings into private draft
@@ -327,6 +344,7 @@ ideas, unattended and at no cost beyond the Plaud subscription. It talks to the
 official, free Plaud MCP server (`npx -y @plaud-ai/mcp@0.3.15`, over stdio),
 lists recordings since its cursor, fetches each one's Plaud summary and
 transcript, and submits them with the `submit_idea` tool (tags `plaud,voice-note`).
+It needs the `dibs` binary; see [Install the `dibs` CLI](#install-the-dibs-cli).
 
 The flow is: record on the Plaud → the Plaud app uploads and transcribes it →
 `dibs ingest plaud` (one pass, or a poller) → a private draft idea appears in
@@ -460,7 +478,8 @@ the desktop app's SQLite file read-only through the `sqlite3` CLI (ships with
 macOS): `~/Library/Application Support/Wispr Flow/flow.sqlite` on macOS,
 `%APPDATA%\Wispr Flow\flow.sqlite` on Windows. `--db` may instead point at
 a copy of that file or at an export folder of `.json`, `.ndjson`/`.jsonl`,
-`.csv` or `.md` files (one dictation per markdown file).
+`.csv` or `.md` files (one dictation per markdown file). It needs the `dibs`
+binary; see [Install the `dibs` CLI](#install-the-dibs-cli).
 
 Most dictations are not ideas, so only these are imported:
 
