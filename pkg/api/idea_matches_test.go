@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"strings"
 	"testing"
 
 	"github.com/hivecommons/dibs/pkg/catalog"
@@ -120,5 +121,33 @@ func TestIdeaMatchesSkipsPassedAndOfferedRepos(t *testing.T) {
 	}
 	if len(out.CNCF) != 0 {
 		t.Fatalf("cncf = %+v, want empty with nil catalog", out.CNCF)
+	}
+}
+
+// The ideator feed embeds full repo profiles, so it must apply the same
+// non-owner redaction as /api/repos: a repo's PassedIdeas names other
+// people's (possibly private) ideas and must not reach the idea's author.
+func TestIdeaMatchesHidesRepoPassedIdeas(t *testing.T) {
+	a, mux := newAPIFixture(t)
+	a.Engine = &match.Engine{Store: a.Store.(*store.Store), Registry: a.Registry.(*registry.Registry)}
+	for repo, owner := range map[string]string{"kubestellar/dibs": "alice", "org/other": "charlie"} {
+		if err := a.Registry.AddPassedIdea(repo, owner, "secret-idea-id"); err != nil {
+			t.Fatalf("AddPassedIdea(%s): %v", repo, err)
+		}
+	}
+
+	idea := mustCreate(t, a, "bob", "Kubernetes ideas exchange", store.VisibilityPrivate, store.StatusDraft)
+	rec := do(t, mux, ident("bob"), "GET", "/api/ideas/"+idea.ID+"/matches", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("matches: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	out := decodeBody[struct {
+		Matches []matchView `json:"matches"`
+	}](t, rec)
+	if len(out.Matches) == 0 || out.Matches[0].Repo == nil {
+		t.Fatalf("matches = %+v, want a repo profile to check", out.Matches)
+	}
+	if strings.Contains(rec.Body.String(), "secret-idea-id") {
+		t.Fatalf("matches leaked repo passedIdeas: %s", rec.Body)
 	}
 }
