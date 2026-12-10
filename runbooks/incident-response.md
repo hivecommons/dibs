@@ -49,8 +49,12 @@ affect `/readyz`, so the service can look healthy while they fail.
 1. Identify the job from the alert's `job` label. "Stale" is per job:
    `registry_sync` runs every 5 minutes and alerts after 1h; `catalog_refresh`
    runs weekly and alerts after 8 days. `history_backfill` and `news_refresh`
-   are counted in the same metrics (one run per repo refresh) but do not
-   alert; check them with step 3 when activity charts or news cards look stale.
+   run once per repo per UTC day and only raise `DibsBackgroundJobStale`, after
+   2 days with no repo succeeding; one failing repo never alerts, so check
+   step 3 when a single repo's activity chart or news card looks stale. A
+   GitHub rate limit skips these jobs without counting an error, so a stale
+   alert with no error increase in step 3 usually means a rate limit (or an
+   empty registry), not a broken job.
 2. Find its errors. Only `registry_sync` failures carry a `job` field; the
    others log under `msg` `catalog`, `history` or `news` with the cause in
    `detail`:

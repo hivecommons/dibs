@@ -115,6 +115,8 @@ func scrapeAllFamilies(t *testing.T) exposition {
 	RecordJob(JobCatalogRefresh, nil)
 	RecordJob(JobCatalogRefresh, errors.New("boom"))
 	RecordJob(JobRegistrySync, nil)
+	RecordJob(JobHistoryBackfill, nil)
+	RecordJob(JobNewsRefresh, nil)
 
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "upstream down", http.StatusBadGateway)
@@ -338,4 +340,23 @@ func TestBackgroundJobFailingAlertScopedToSingletonJobs(t *testing.T) {
 		return
 	}
 	t.Fatal("DibsBackgroundJobFailing not found")
+}
+
+// Every job RecordJob accepts needs a DibsBackgroundJobStale threshold: the
+// per-repo jobs are left out of DibsBackgroundJobFailing, so staleness is
+// the only alert that sees them stop.
+func TestBackgroundJobStaleAlertCoversEveryJob(t *testing.T) {
+	for _, r := range loadAlertRules(t) {
+		if r.Alert != "DibsBackgroundJobStale" {
+			continue
+		}
+		for job := range jobNames {
+			clause := `dibs_background_job_last_success_timestamp_seconds{job="` + job + `"} >`
+			if !strings.Contains(r.Expr, clause) {
+				t.Errorf("DibsBackgroundJobStale has no staleness threshold for job %q", job)
+			}
+		}
+		return
+	}
+	t.Fatal("DibsBackgroundJobStale not found")
 }
