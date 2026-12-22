@@ -52,6 +52,11 @@ type k8sDeployment struct {
 					Ports []struct {
 						Name string `yaml:"name"`
 					} `yaml:"ports"`
+					Resources struct {
+						Limits struct {
+							Memory string `yaml:"memory"`
+						} `yaml:"limits"`
+					} `yaml:"resources"`
 				} `yaml:"containers"`
 			} `yaml:"spec"`
 		} `yaml:"template"`
