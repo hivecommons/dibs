@@ -108,6 +108,12 @@ alert in `deploy/monitoring/prometheusrule.yaml` pointing at section 8.
 
 - Budget at 99.5% over 30 days is about 3.6 hours of unavailability, or 0.5%
   of requests.
+- Planned disruptions (node drains, cluster upgrades) are not free budget:
+  the PodDisruptionBudget (`deploy/pdb.yaml`) blocks them while the single
+  replica runs, and the zero-downtime drain procedure in
+  [deploy/README.md](../deploy/README.md) is the default. A deliberately
+  accepted outage (PDB patched to `minAvailable: 0` for the window) counts
+  against the budget and is recorded in the tracking issue.
 - Above 50% of the budget spent: prefer fixes and reliability work over new
   features until the window recovers.
 - Budget exhausted: release only fixes; follow

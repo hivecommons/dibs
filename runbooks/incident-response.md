@@ -27,6 +27,7 @@ is not yet known. If a recent merge is the obvious cause, go straight to
 | Errors began right after a rollout | bad release | Follow [release-rollback.md](release-rollback.md). |
 | Pod restarting | crash or OOM | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. |
 | 4xx on authenticated routes only | auth or secret misconfiguration | Verify the `dibs` secret and configmap in `deploy/` match what is deployed. |
+| `kubectl drain` or an upgrade stuck on `Cannot evict pod as it would violate the pod's disruption budget` | a voluntary disruption of the single replica was attempted while it runs | Expected: the PodDisruptionBudget (`deploy/pdb.yaml`) is doing its job. Follow the drain procedure in [deploy/README.md](../deploy/README.md); do not delete the PDB to force it through. |
 
 ## 3. Communicate
 
