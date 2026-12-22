@@ -156,3 +156,55 @@ File Storage quota, makes store writes fail:
    5xx `metrics http` log lines stop. Record the `du` and `df` figures in the
    tracking issue so the next check in [slo.md](slo.md#storage-headroom) has
    a baseline.
+
+## 9. Auto-rollout alerts
+
+For `DibsAutodeployJobFailed`, `DibsAutodeploySuspended` and
+`DibsAutodeployStale`. Like `DibsPodRestarting` these need kube-state-metrics
+in the cluster. The `dibs-autodeploy` CronJob is the only mechanism that
+moves the digest pinned on `main` into the cluster
+([deploy/README.md](../deploy/README.md), "Automatic rollouts"). While it
+stalls, the service itself stays healthy — `/healthz` keeps reporting the old
+version and no request-based alert fires.
+
+1. See what the pipeline last did:
+
+   ```sh
+   kubectl -n dibs get cronjob dibs-autodeploy
+   kubectl -n dibs get jobs --sort-by=.metadata.creationTimestamp
+   kubectl -n dibs logs job/dibs-autodeploy-<timestamp>
+   ```
+
+2. `DibsAutodeployJobFailed`: the run already rolled the Deployment back to
+   the previous image and annotated the digest with
+   `dibs.hivecommons.dev/autodeploy-failed-image`, so every later run skips
+   it — production stays on the old image until the pin is reverted or
+   replaced. Read the failure reason in the job logs (the run also tries to
+   file an `auto-rollout` issue, best effort and only when the token Secret
+   exists). Follow [release-rollback.md](release-rollback.md), then fix the
+   pin; the retry and pause commands are in
+   [deploy/README.md](../deploy/README.md), "Pause, retry, disable". The
+   alert clears only when the failed Job object is deleted — it is kept
+   until five newer failed Jobs evict it — so delete it once the pin is
+   fixed, or expect the alert to stay on.
+3. `DibsAutodeploySuspended`: someone suspended the CronJob. If deliberate
+   (a release freeze), acknowledge the alert for that window; otherwise
+   un-suspend it with the `kubectl patch cronjob` command in
+   [deploy/README.md](../deploy/README.md), "Enable", and watch the next run
+   complete.
+4. `DibsAutodeployStale`: no run has completed in over an hour, the CronJob
+   is missing entirely, or kube-state-metrics stopped scraping it. Check
+   that the CronJob exists and shows `SUSPEND=False` with a recent
+   `LAST_SCHEDULE_TIME`; jobs that are created but never complete point at
+   the job itself (image pull, RBAC, or a stale script ConfigMap — the job
+   never updates itself, so re-apply it after `autodeploy.sh` changes; see
+   [deploy/README.md](../deploy/README.md), "Enable"). A suspended CronJob
+   also trips this once its last success ages out.
+5. These alerts see Job outcomes, not rollout outcomes: a run that exits 0
+   without rolling out (pin already failed and skipped, deployment paused
+   with `autodeploy-pause`, or not steady) still counts as a completed run
+   for `DibsAutodeployStale`. The skip-forever state is covered by
+   `DibsAutodeployJobFailed` staying on and a long deliberate pause by
+   `DibsAutodeploySuspended`. Nothing yet compares the running version with
+   the digest pinned on `main` as a query — when in doubt, check `/healthz`
+   against the pin in `deploy/deployment.yaml`.

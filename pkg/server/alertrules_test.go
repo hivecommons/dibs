@@ -360,3 +360,20 @@ func TestBackgroundJobStaleAlertCoversEveryJob(t *testing.T) {
 	}
 	t.Fatal("DibsBackgroundJobStale not found")
 }
+
+// The autodeploy alerts are the only coverage for a stalled rollout
+// pipeline: the CronJob's own failure reporting is a best-effort GitHub
+// issue behind an optional Secret, and nothing else watches its Jobs or
+// suspension. Dropping any of the three would return to silence without a
+// test failing elsewhere.
+func TestAutodeployStallAlertsExist(t *testing.T) {
+	have := map[string]bool{}
+	for _, r := range loadAlertRules(t) {
+		have[r.Alert] = true
+	}
+	for _, want := range []string{"DibsAutodeployJobFailed", "DibsAutodeploySuspended", "DibsAutodeployStale"} {
+		if !have[want] {
+			t.Errorf("no %s alert; a stalled rollout pipeline would be silent again", want)
+		}
+	}
+}
