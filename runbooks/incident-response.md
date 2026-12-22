@@ -96,8 +96,13 @@ For `DibsPodRestarting`. A container that restarts and recovers can leave
 
 1. Find the last termination reason:
    `kubectl -n dibs describe pod -l app=dibs` (`Last State`, `Reason`, `Exit Code`).
-2. `OOMKilled` means the 256Mi memory limit in `deploy/deployment.yaml` is too
-   low for the current load; raise the limit and roll out.
+2. `OOMKilled` means the memory limit in `deploy/deployment.yaml`
+   (`resources.limits.memory`) is too low for the current load; check the
+   manifest for the current value (512Mi as of this writing), raise the
+   limit and roll out. The limit deliberately budgets two processes at
+   once — the parent holding an upload plus the ~160 MiB extraction-worker
+   child (see the comment in `deploy/deployment.yaml`) — so size the new
+   limit for both, not just the parent.
 3. Otherwise read the crash output: `kubectl -n dibs logs deploy/dibs --previous`.
 4. If restarts began right after a rollout, follow [release-rollback.md](release-rollback.md).
 
