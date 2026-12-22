@@ -102,3 +102,51 @@ spec:
           annotations:
             runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#7-pod-restart-alert
             summary: Dibs container has restarted 3 or more times in 30 minutes.
+        - alert: DibsAutodeployJobFailed
+          # Needs kube-state-metrics. The autodeploy CronJob is the only thing
+          # that moves the digest pinned on main into the cluster, and its
+          # failure reporting (a best-effort GitHub issue) is optional
+          # (cronjob.yaml: the token Secret is optional). backoffLimit is 0 and
+          # a failed run has already rolled back, so a failed Job needs an
+          # operator: the digest is annotated autodeploy-failed-image and
+          # skipped forever after. failedJobsHistoryLimit keeps the failed Job
+          # (and this series) visible until five newer failed Jobs evict it,
+          # so the alert stays on while the pin is skipped.
+          expr: sum(kube_job_status_failed{namespace="dibs",job_name=~"dibs-autodeploy-.*"}) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#9-auto-rollout-alerts
+            summary: An autodeploy rollout Job failed and was rolled back; production stays on the previous image until the pin is fixed.
+        - alert: DibsAutodeploySuspended
+          # Needs kube-state-metrics. The CronJob ships suspend: true and is
+          # enabled by hand (deploy/README.md "Enable"); once enabled, a
+          # suspended CronJob stops every rollout while the service itself
+          # stays healthy. A deliberate pause (deploy/README.md "Pause, retry,
+          # disable") trips this too: acknowledge it for the pause window.
+          expr: kube_cronjob_spec_suspend{namespace="dibs",cronjob="dibs-autodeploy"} == 1
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#9-auto-rollout-alerts
+            summary: The dibs-autodeploy CronJob is suspended; automatic rollouts are not running.
+        - alert: DibsAutodeployStale
+          # Needs kube-state-metrics. A healthy pipeline completes a run at
+          # least every 10 minutes (the schedule; no-op "in sync" runs still
+          # complete), so a last successful run older than 1h means it has
+          # stalled: suspended, deleted (the absent() arm), not scheduled, or
+          # every run dying before completion — e.g. a stale or broken script
+          # ConfigMap, which the app's own health cannot see because the job
+          # never updates itself.
+          expr: |
+            (time() - kube_cronjob_status_last_successful_time{namespace="dibs",cronjob="dibs-autodeploy"} > 3600)
+              or
+            absent(kube_cronjob_status_last_successful_time{namespace="dibs",cronjob="dibs-autodeploy"})
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#9-auto-rollout-alerts
+            summary: The dibs-autodeploy CronJob has not completed a run in over an hour, or is missing entirely.

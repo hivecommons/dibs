@@ -12,10 +12,11 @@ import (
 
 // TestAlertRulesSelectEmittedMetrics skips every selector that is not a
 // dibs_* metric, because /metrics never emits those series: DibsDown reads
-// the scraper's own `up`, DibsPodRestarting reads kube-state-metrics. Their
-// label matchers name Kubernetes objects from deploy/ instead — the
-// namespace, the container, and the Service (which the Prometheus Operator
-// turns into the `job` label). Renaming any of those in deploy/ leaves the
+// the scraper's own `up`, DibsPodRestarting and the DibsAutodeploy* alerts
+// read kube-state-metrics. Their label matchers name Kubernetes objects
+// from deploy/ instead — the namespace, the container, the Service (which
+// the Prometheus Operator turns into the `job` label), and the autodeploy
+// CronJob with its Jobs. Renaming any of those in deploy/ leaves the
 // alert selecting an empty vector, which kubeconform cannot see and which
 // never fires. These tests pin those matchers to the manifests.
 
@@ -26,6 +27,9 @@ const deployDir = "../../deploy"
 // typo in a kube_* name cannot be caught against a live exposition; it is
 // caught here instead, by having to be added deliberately.
 var kubeStateMetrics = map[string]bool{
+	"kube_cronjob_spec_suspend":                true,
+	"kube_cronjob_status_last_successful_time": true,
+	"kube_job_status_failed":                   true,
 	"kube_pod_container_status_restarts_total": true,
 }
 
@@ -87,6 +91,11 @@ type k8sServiceMonitor struct {
 	} `yaml:"spec"`
 }
 
+type k8sCronJob struct {
+	Kind     string      `yaml:"kind"`
+	Metadata k8sMetadata `yaml:"metadata"`
+}
+
 func loadManifest(t *testing.T, name, wantKind string, into interface{ kind() string }) {
 	t.Helper()
 	path := filepath.Join(deployDir, name)
@@ -106,12 +115,14 @@ func (n *k8sNamespace) kind() string      { return n.Kind }
 func (d *k8sDeployment) kind() string     { return d.Kind }
 func (s *k8sService) kind() string        { return s.Kind }
 func (m *k8sServiceMonitor) kind() string { return m.Kind }
+func (c *k8sCronJob) kind() string        { return c.Kind }
 
 type deployManifests struct {
 	ns      k8sNamespace
 	deploy  k8sDeployment
 	svc     k8sService
 	monitor k8sServiceMonitor
+	cronjob k8sCronJob
 }
 
 func loadDeployManifests(t *testing.T) deployManifests {
@@ -121,6 +132,7 @@ func loadDeployManifests(t *testing.T) deployManifests {
 	loadManifest(t, "deployment.yaml", "Deployment", &m.deploy)
 	loadManifest(t, "service.yaml", "Service", &m.svc)
 	loadManifest(t, filepath.Join("monitoring", "servicemonitor.yaml"), "ServiceMonitor", &m.monitor)
+	loadManifest(t, filepath.Join("autodeploy", "cronjob.yaml"), "CronJob", &m.cronjob)
 	return m
 }
 
@@ -152,8 +164,18 @@ func TestAlertRulesNonAppSelectorsMatchDeployManifests(t *testing.T) {
 			}
 			for _, mm := range matcherRe.FindAllStringSubmatch(matchers, -1) {
 				label, op, value := mm[1], mm[2], mm[3]
+				if op == "=~" && label == "job_name" {
+					// The CronJob controller names Jobs it creates
+					// <cronjob>-<unix timestamp>, so a job_name regex that
+					// does not start with the CronJob name selects nothing.
+					checked++
+					if !strings.HasPrefix(value, m.cronjob.Metadata.Name+"-") {
+						t.Errorf("%s: %s{job_name=~%q} but deploy/autodeploy/cronjob.yaml names its Jobs %q-<timestamp>", r.Alert, name, value, m.cronjob.Metadata.Name)
+					}
+					continue
+				}
 				if op != "=" {
-					// Negative and regex matchers do not pin a single object.
+					// Negative and other regex matchers do not pin a single object.
 					continue
 				}
 				checked++
@@ -169,6 +191,10 @@ func TestAlertRulesNonAppSelectorsMatchDeployManifests(t *testing.T) {
 				case "job":
 					if value != job {
 						t.Errorf("%s: %s{job=%q} but the ServiceMonitor scrape job is %q (Service name / jobLabel)", r.Alert, name, value, job)
+					}
+				case "cronjob":
+					if value != m.cronjob.Metadata.Name {
+						t.Errorf("%s: %s{cronjob=%q} but deploy/autodeploy/cronjob.yaml is %q", r.Alert, name, value, m.cronjob.Metadata.Name)
 					}
 				default:
 					t.Errorf("%s: %s{%s=%q}: label is not pinned to any deploy/ manifest; extend this test before relying on it", r.Alert, name, label, value)
