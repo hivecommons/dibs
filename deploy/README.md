@@ -15,6 +15,7 @@ kubectl apply -f deploy/pvc.yaml
 kubectl apply -f deploy/configmap.yaml
 kubectl apply -f deploy/secret.yaml      # fill in real values first (see below)
 kubectl apply -f deploy/deployment.yaml
+kubectl apply -f deploy/pdb.yaml
 kubectl apply -f deploy/service.yaml
 kubectl apply -f deploy/ingress.yaml
 kubectl apply -f deploy/legacy-redirect.yaml  # only where dibs.kubestellar.io redirects via the hub
@@ -200,6 +201,57 @@ kubectl -n dibs patch cronjob dibs-autodeploy -p '{"spec":{"suspend":true}}'    
 After an automatic rollback, `main` still pins the failed digest. Revert or
 replace the pin in a PR. Until then the job skips that digest, but a manual
 `kubectl apply -f deploy/deployment.yaml` would roll it out again.
+
+## Node drains and voluntary disruption
+
+`deploy/pdb.yaml` is a `PodDisruptionBudget` with `minAvailable: 1`. In the
+steady state (one replica) it blocks every voluntary eviction — `kubectl
+drain`, cluster upgrades, node replacement, node-autoscaler consolidation —
+so routine maintenance cannot silently delete the only pod and take the
+service to zero; `DibsDown` would fire only after the fact. The gap between
+the rollout strategy (`maxUnavailable: 0`, which only covers rollouts) and
+node maintenance is closed by making the drain go through the same brief
+two-pod overlap a rollout performs.
+
+To drain a node running Dibs:
+
+```sh
+# 1. Pause auto-rollout: applying deployment.yaml mid-drain would reset
+#    replicas to 1 (see "Automatic rollouts" above for what the annotation does).
+kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause=true --overwrite
+# 2. Scale to 2 and wait until the second pod is Ready. The RWX volume lets
+#    both pods mount /data at once — the same overlap RollingUpdate uses.
+kubectl -n dibs scale deploy/dibs --replicas=2
+kubectl -n dibs rollout status deploy/dibs --timeout=180s
+# 3. Drain. The PDB now admits one eviction at a time; each replacement pod
+#    must be Ready on another node before the next is evicted. The pod uses
+#    an emptyDir for /tmp, so --delete-emptydir-data is needed.
+kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
+# 4. Back to the single-replica steady state, then resume auto-rollout.
+kubectl -n dibs scale deploy/dibs --replicas=1
+kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-
+```
+
+Scale back down promptly: the JSON store is single-writer and
+[rollout-558.md](rollout-558.md) rules out extra steady-state replicas for
+it. The overlap in step 2 is a handoff, not a locking mechanism — prefer a
+window with few user mutations, as with any rollout.
+
+If scaling to 2 is not possible and the maintenance must proceed, the
+alternative is a deliberate, scheduled outage: temporarily patch the budget
+to `minAvailable: 0`, drain, then restore the manifest:
+
+```sh
+kubectl -n dibs patch pdb dibs -p '{"spec":{"minAvailable":0}}'
+# ... drain and maintain ...
+kubectl apply -f deploy/pdb.yaml
+```
+
+Such an outage consumes the error budget ([slo.md](../runbooks/slo.md):
+about 3.6 h per 30 days at 99.5%). Record the window and its length in the
+tracking issue, and treat an overrun like any incident
+([incident-response.md](../runbooks/incident-response.md)). Do not delete
+the PDB to force a drain through.
 
 ## Environment variables
 
