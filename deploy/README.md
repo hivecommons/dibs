@@ -210,8 +210,27 @@ drain`, cluster upgrades, node replacement, node-autoscaler consolidation —
 so routine maintenance cannot silently delete the only pod and take the
 service to zero; `DibsDown` would fire only after the fact. The gap between
 the rollout strategy (`maxUnavailable: 0`, which only covers rollouts) and
-node maintenance is closed by making the drain go through the same brief
-two-pod overlap a rollout performs.
+node maintenance is closed by making the drain go through the same
+two-pod overlap a rollout performs — but the overlap is neither as brief
+nor as safe as a rollout's.
+
+A rollout terminates the old pod as soon as the new one is Ready. In the
+drain procedure below, both pods serve traffic and write to `/data` from
+step 2 (scale to 2) until step 4 (scale back to 1) — the whole drain. Each
+pod loads its JSON stores into memory at startup only and rewrites whole
+files from its own copy, so during that window:
+
+- an idea created on one pod is "not found" on the other, and the other
+  pod's next index rewrite drops its row from `ideas/index.json` (the idea
+  file itself survives and is re-adopted at the next start);
+- writes to `notifications.json`, `repos.json`, `repo-news.json` and
+  `repo-history.json` from one pod can be overwritten by the other, with
+  no recovery at restart;
+- a chunked voice recording can fail, because its session lives in one
+  pod's memory and later chunks may reach the other pod.
+
+Schedule the drain for a window with **no user mutations**, or use the
+budgeted-outage alternative below, which never runs two pods.
 
 To drain a node running Dibs:
 
@@ -220,22 +239,32 @@ To drain a node running Dibs:
 #    replicas to 1 (see "Automatic rollouts" above for what the annotation does).
 kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause=true --overwrite
 # 2. Scale to 2 and wait until the second pod is Ready. The RWX volume lets
-#    both pods mount /data at once — the same overlap RollingUpdate uses.
+#    both pods mount /data at once — and both serve and write for the whole
+#    window, unlike a rollout (see the data-loss notes above).
 kubectl -n dibs scale deploy/dibs --replicas=2
 kubectl -n dibs rollout status deploy/dibs --timeout=180s
 # 3. Drain. The PDB now admits one eviction at a time; each replacement pod
 #    must be Ready on another node before the next is evicted. The pod uses
 #    an emptyDir for /tmp, so --delete-emptydir-data is needed.
 kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
-# 4. Back to the single-replica steady state, then resume auto-rollout.
+# 4. Back to the single-replica steady state.
 kubectl -n dibs scale deploy/dibs --replicas=1
+kubectl -n dibs rollout status deploy/dibs --timeout=180s
+# 5. Restart the surviving pod once, so it reloads the stores from disk and
+#    re-adopts idea files whose index rows the other pod dropped. Then
+#    resume auto-rollout.
+kubectl -n dibs rollout restart deploy/dibs
+kubectl -n dibs rollout status deploy/dibs --timeout=180s
 kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-
 ```
 
 Scale back down promptly: the JSON store is single-writer and
 [rollout-558.md](rollout-558.md) rules out extra steady-state replicas for
-it. The overlap in step 2 is a handoff, not a locking mechanism — prefer a
-window with few user mutations, as with any rollout.
+it. The two-pod window (steps 2–4) is a handoff, not a locking mechanism —
+it needs a window with no user mutations, not just few. The restart in
+step 5 re-adopts idea files whose index rows were dropped, but it cannot
+recover writes to `notifications.json`, `repos.json`, `repo-news.json` or
+`repo-history.json` that the other pod overwrote.
 
 If scaling to 2 is not possible and the maintenance must proceed, the
 alternative is a deliberate, scheduled outage: temporarily patch the budget
