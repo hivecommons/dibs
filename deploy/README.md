@@ -211,7 +211,22 @@ so routine maintenance cannot silently delete the only pod and take the
 service to zero; `DibsDown` would fire only after the fact. The gap between
 the rollout strategy (`maxUnavailable: 0`, which only covers rollouts) and
 node maintenance is closed by making the drain go through the same brief
-two-pod overlap a rollout performs.
+two-pod overlap a rollout performs, but for longer.
+
+**The drain procedure is not safe for writes.** A rollout stops the old pod
+once the new one is Ready; here both pods serve traffic from step 2 until
+step 4. Each pod loads the JSON stores at startup only and rewrites whole
+files from its own copy, so during that window:
+
+- an idea created on one pod is "not found" on the other, and the other's
+  next write drops it from `ideas/index.json`;
+- notification, repo profile and repo history writes from one pod can be
+  overwritten by the other and are not recoverable;
+- a chunked voice recording can fail, because its session lives in one pod.
+
+Schedule a window with no user mutations for the whole procedure. If that
+cannot be guaranteed, use the outage alternative below, which never runs two
+pods.
 
 To drain a node running Dibs:
 
@@ -227,15 +242,20 @@ kubectl -n dibs rollout status deploy/dibs --timeout=180s
 #    must be Ready on another node before the next is evicted. The pod uses
 #    an emptyDir for /tmp, so --delete-emptydir-data is needed.
 kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
-# 4. Back to the single-replica steady state, then resume auto-rollout.
+# 4. Back to the single-replica steady state.
 kubectl -n dibs scale deploy/dibs --replicas=1
+kubectl -n dibs rollout status deploy/dibs --timeout=180s
+# 5. Restart so the remaining pod reloads the stores and re-adopts idea files
+#    missing from its index, then resume auto-rollout.
+kubectl -n dibs rollout restart deploy/dibs
+kubectl -n dibs rollout status deploy/dibs --timeout=180s
 kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-
 ```
 
 Scale back down promptly: the JSON store is single-writer and
 [rollout-558.md](rollout-558.md) rules out extra steady-state replicas for
-it. The overlap in step 2 is a handoff, not a locking mechanism — prefer a
-window with few user mutations, as with any rollout.
+it. The restart in step 5 does not repair rows already in `index.json` or
+recover writes lost from the other files.
 
 If scaling to 2 is not possible and the maintenance must proceed, the
 alternative is a deliberate, scheduled outage: temporarily patch the budget
