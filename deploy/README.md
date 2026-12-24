@@ -226,11 +226,11 @@ files from its own copy, so during that window:
 - an idea created on one pod is "not found" on the other, and the other
   pod's next index rewrite drops its row from `ideas/index.json` (the idea
   file itself survives and is re-adopted at the next start);
-- concurrent changes to the SAME idea on the two pods (an offer on one, a
+- concurrent changes to the same idea on the two pods (an offer on one, a
   decision or settlement on the other) overwrite each other: each pod
   read-modify-writes the whole idea file under its own in-process lock,
   and the last writer wins — no restart can repair the losing side;
-- an idea made private on one pod stays PUBLIC in the other pod's
+- an idea made private on one pod stays public in the other pod's
   listings: it filters on its in-memory index row while reading the body
   from the file, and if it then rewrites `ideas/index.json` the row stays
   public on disk, because reconcile never corrects an existing row (the
@@ -241,9 +241,12 @@ files from its own copy, so during that window:
 - a chunked voice recording can fail, because its session lives in one
   pod's memory and later chunks may reach the other pod.
 
-Schedule the drain for a window with **no user mutations** — from step 2
-until the step-5 rollout status succeeds, not just until step 4 — or use
-the budgeted-outage alternative below, which never runs two pods.
+Schedule the drain for a window with **no user traffic** — from step 2
+until the step-5 rollout status succeeds, not just until step 4. Reads
+count too: viewing an idea's suggestions persists match caches and
+rewrites `ideas/index.json` (`GET /api/ideas/{id}/matches`), so closing
+the window to mutations alone is not enough. Or use the
+budgeted-outage alternative below, which never runs two pods.
 
 To drain a node running Dibs:
 
@@ -267,11 +270,59 @@ kubectl -n dibs rollout status deploy/dibs --timeout=180s
 #    ideas/index.json makes the restarting pod re-adopt every idea file,
 #    which restores each idea's visibility from its file (a row left
 #    public by the other pod is otherwise never corrected) and re-adopts
-#    idea files whose index rows were dropped. Keep the no-mutation window
-#    closed until the rollout status succeeds: the restart's new pod loads
-#    the stores while the old one is still serving, and a mutation on the
-#    old pod would recreate the stale index. Then resume auto-rollout.
-kubectl -n dibs exec deploy/dibs -- rm /data/ideas/index.json
+#    idea files whose index rows were dropped. The Dibs image is
+#    distroless — no shell, no rm (runbooks/data-recovery.md notes the
+#    same for tar) — so the deletion runs in a one-off busybox Job that
+#    mounts the data claim writable, the write-side sibling of
+#    deploy/backup-pod.yaml. Keep the window closed to user traffic
+#    until the rollout status succeeds: the restart's new pod loads the
+#    stores while the old one is still serving, and anything the old
+#    pod persists — a mutation, or just a user viewing an idea's
+#    suggestions — rewrites ideas/index.json from its stale memory.
+#    Then resume auto-rollout.
+kubectl -n dibs apply -f - <<'EOF'
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: dibs-index-reset
+  namespace: dibs
+  labels:
+    app.kubernetes.io/name: dibs-index-reset
+spec:
+  backoffLimit: 0
+  activeDeadlineSeconds: 300
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: dibs-index-reset
+    spec:
+      restartPolicy: Never
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 65532
+        runAsGroup: 65532
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: reset
+          image: docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
+          command: ["rm", "-f", "/data/ideas/index.json"]
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 64Mi}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          volumeMounts:
+            - {name: data, mountPath: /data}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: dibs-data-rwx
+EOF
+kubectl -n dibs wait --for=condition=complete job/dibs-index-reset --timeout=120s
+kubectl -n dibs delete job dibs-index-reset
 kubectl -n dibs rollout restart deploy/dibs
 kubectl -n dibs rollout status deploy/dibs --timeout=180s
 kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-
@@ -281,7 +332,8 @@ Scale back down promptly: the JSON store is single-writer and
 [rollout-558.md](rollout-558.md) rules out extra steady-state replicas for
 it. The two-pod window — step 2 until the step-5 restart completes — is a
 handoff, not a locking mechanism: it needs a window with no user
-mutations, not just few, and it does not close at step 4, because the
+traffic, not just few mutations — even reading an idea's suggestions
+rewrites the index — and it does not close at step 4, because the
 step-5 restart overlaps two pods the same way. The index rebuild and
 restart in step 5 re-adopt idea files whose index rows were dropped and
 restore each idea's visibility from its file, but they cannot recover
