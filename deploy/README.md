@@ -216,21 +216,34 @@ nor as safe as a rollout's.
 
 A rollout terminates the old pod as soon as the new one is Ready. In the
 drain procedure below, both pods serve traffic and write to `/data` from
-step 2 (scale to 2) until step 4 (scale back to 1) — the whole drain. Each
+step 2 (scale to 2) until the step-5 restart has completed — the whole
+drain plus the restart itself: the restart is a RollingUpdate too
+(`maxSurge: 1` / `maxUnavailable: 0`, [deployment.yaml](deployment.yaml)),
+so its new pod loads the stores while the old one is still serving. Each
 pod loads its JSON stores into memory at startup only and rewrites whole
 files from its own copy, so during that window:
 
 - an idea created on one pod is "not found" on the other, and the other
   pod's next index rewrite drops its row from `ideas/index.json` (the idea
   file itself survives and is re-adopted at the next start);
+- concurrent changes to the SAME idea on the two pods (an offer on one, a
+  decision or settlement on the other) overwrite each other: each pod
+  read-modify-writes the whole idea file under its own in-process lock,
+  and the last writer wins — no restart can repair the losing side;
+- an idea made private on one pod stays PUBLIC in the other pod's
+  listings: it filters on its in-memory index row while reading the body
+  from the file, and if it then rewrites `ideas/index.json` the row stays
+  public on disk, because reconcile never corrects an existing row (the
+  index rebuild in step 5 below repairs this one);
 - writes to `notifications.json`, `repos.json`, `repo-news.json` and
   `repo-history.json` from one pod can be overwritten by the other, with
   no recovery at restart;
 - a chunked voice recording can fail, because its session lives in one
   pod's memory and later chunks may reach the other pod.
 
-Schedule the drain for a window with **no user mutations**, or use the
-budgeted-outage alternative below, which never runs two pods.
+Schedule the drain for a window with **no user mutations** — from step 2
+until the step-5 rollout status succeeds, not just until step 4 — or use
+the budgeted-outage alternative below, which never runs two pods.
 
 To drain a node running Dibs:
 
@@ -250,9 +263,15 @@ kubectl drain <node> --ignore-daemonsets --delete-emptydir-data
 # 4. Back to the single-replica steady state.
 kubectl -n dibs scale deploy/dibs --replicas=1
 kubectl -n dibs rollout status deploy/dibs --timeout=180s
-# 5. Restart the surviving pod once, so it reloads the stores from disk and
-#    re-adopts idea files whose index rows the other pod dropped. Then
-#    resume auto-rollout.
+# 5. Rebuild the index, then restart the surviving pod once. Deleting
+#    ideas/index.json makes the restarting pod re-adopt every idea file,
+#    which restores each idea's visibility from its file (a row left
+#    public by the other pod is otherwise never corrected) and re-adopts
+#    idea files whose index rows were dropped. Keep the no-mutation window
+#    closed until the rollout status succeeds: the restart's new pod loads
+#    the stores while the old one is still serving, and a mutation on the
+#    old pod would recreate the stale index. Then resume auto-rollout.
+kubectl -n dibs exec deploy/dibs -- rm /data/ideas/index.json
 kubectl -n dibs rollout restart deploy/dibs
 kubectl -n dibs rollout status deploy/dibs --timeout=180s
 kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-
@@ -260,11 +279,15 @@ kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-
 
 Scale back down promptly: the JSON store is single-writer and
 [rollout-558.md](rollout-558.md) rules out extra steady-state replicas for
-it. The two-pod window (steps 2–4) is a handoff, not a locking mechanism —
-it needs a window with no user mutations, not just few. The restart in
-step 5 re-adopts idea files whose index rows were dropped, but it cannot
-recover writes to `notifications.json`, `repos.json`, `repo-news.json` or
-`repo-history.json` that the other pod overwrote.
+it. The two-pod window — step 2 until the step-5 restart completes — is a
+handoff, not a locking mechanism: it needs a window with no user
+mutations, not just few, and it does not close at step 4, because the
+step-5 restart overlaps two pods the same way. The index rebuild and
+restart in step 5 re-adopt idea files whose index rows were dropped and
+restore each idea's visibility from its file, but they cannot recover
+writes to `notifications.json`, `repos.json`, `repo-news.json` or
+`repo-history.json` that the other pod overwrote, nor the losing side of
+two concurrent changes to the same idea.
 
 If scaling to 2 is not possible and the maintenance must proceed, the
 alternative is a deliberate, scheduled outage: temporarily patch the budget
