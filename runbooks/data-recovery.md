@@ -71,6 +71,10 @@ writable only for the restore), with writers stopped as in [Restore](#restore).
 4. Restart: `kubectl -n dibs scale deploy/dibs --replicas=1`.
 5. If only individual `ideas/<id>.json` files were restored and `index.json`
    was not, restore `index.json` from the same backup so listings match.
+6. Resume automatic rollouts once `main` pins a release you want running
+   (if you rolled back, merge the pin revert first):
+   `kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-`.
+   Until then every later pin is skipped and no alert fires.
 
 ## Verify
 

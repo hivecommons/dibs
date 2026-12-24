@@ -85,3 +85,6 @@ same sha in a PR, so the next `kubectl apply -f deploy/` does not undo it.
    [data-recovery.md](data-recovery.md).
 4. Write a postmortem from [postmortem-template.md](postmortem-template.md)
    for any budget-consuming incident.
+5. If you paused automatic rollouts, resume them once the pin revert or the
+   fix is merged: `kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-`.
+   Until then every later pin is skipped and no alert fires.

@@ -205,7 +205,10 @@ version and no request-based alert fires.
    without rolling out (pin already failed and skipped, deployment paused
    with `autodeploy-pause`, or not steady) still counts as a completed run
    for `DibsAutodeployStale`. The skip-forever state is covered by
-   `DibsAutodeployJobFailed` staying on and a long deliberate pause by
-   `DibsAutodeploySuspended`. Nothing yet compares the running version with
+   `DibsAutodeployJobFailed` staying on. A pause by annotation raises no
+   alert (`DibsAutodeploySuspended` only sees a suspended CronJob), so check
+   for a leftover one with
+   `kubectl -n dibs get deploy/dibs -o jsonpath='{.metadata.annotations}'`.
+   Nothing yet compares the running version with
    the digest pinned on `main` as a query — when in doubt, check `/healthz`
    against the pin in `deploy/deployment.yaml`.
