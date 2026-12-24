@@ -23,6 +23,9 @@ kubectl apply -f deploy/legacy-redirect.yaml  # only where dibs.kubestellar.io r
 
 `deploy/backup-pod.yaml` is the manual backup helper from
 [data recovery](../runbooks/data-recovery.md), not part of the apply list.
+Neither is `deploy/index-reset-job.yaml`, the one-off Job the
+[drain procedure](#node-drains-and-voluntary-disruption) uses to rebuild
+`ideas/index.json`.
 
 ## Prerequisites
 
@@ -236,17 +239,24 @@ files from its own copy, so during that window:
   public on disk, because reconcile never corrects an existing row (the
   index rebuild in step 5 below repairs this one);
 - writes to `notifications.json`, `repos.json`, `repo-news.json` and
-  `repo-history.json` from one pod can be overwritten by the other, with
-  no recovery at restart;
+  `repo-history.json` from one pod can be overwritten by the other; the
+  background syncs rebuild the hub- and GitHub-derived parts once the
+  window closes, but not owner-edited registry fields or notifications
+  (see the closing notes);
 - a chunked voice recording can fail, because its session lives in one
   pod's memory and later chunks may reach the other pod.
 
 Schedule the drain for a window with **no user traffic** — from step 2
 until the step-5 rollout status succeeds, not just until step 4. Reads
-count too: viewing an idea's suggestions persists match caches and
-rewrites `ideas/index.json` (`GET /api/ideas/{id}/matches`), so closing
-the window to mutations alone is not enough. Or use the
-budgeted-outage alternative below, which never runs two pods.
+count too: the first view of an idea's suggestions persists its match
+caches and rewrites `ideas/index.json` (`GET /api/ideas/{id}/matches`;
+later views rewrite it only when a repo's profile has changed), so
+closing the window to mutations alone is not enough. The window is not
+fully quiet even with no users: each pod's background hub-registry sync
+persists `repos.json` from its own in-memory copy every 5 minutes, so
+that file can still be cross-overwritten (see the closing notes for
+what recovers). Or use the budgeted-outage alternative below, which
+never runs two pods.
 
 To drain a node running Dibs:
 
@@ -272,56 +282,21 @@ kubectl -n dibs rollout status deploy/dibs --timeout=180s
 #    public by the other pod is otherwise never corrected) and re-adopts
 #    idea files whose index rows were dropped. The Dibs image is
 #    distroless — no shell, no rm (runbooks/data-recovery.md notes the
-#    same for tar) — so the deletion runs in a one-off busybox Job that
-#    mounts the data claim writable, the write-side sibling of
-#    deploy/backup-pod.yaml. Keep the window closed to user traffic
-#    until the rollout status succeeds: the restart's new pod loads the
+#    same for tar) — so the deletion runs in deploy/index-reset-job.yaml,
+#    a one-off busybox Job mounting the data claim writable, the
+#    write-side sibling of backup-pod.yaml (same pinned image and
+#    security context). Keep the window closed to user traffic until
+#    the rollout status succeeds: the restart's new pod loads the
 #    stores while the old one is still serving, and anything the old
 #    pod persists — a mutation, or just a user viewing an idea's
 #    suggestions — rewrites ideas/index.json from its stale memory.
-#    Then resume auto-rollout.
-kubectl -n dibs apply -f - <<'EOF'
-apiVersion: batch/v1
-kind: Job
-metadata:
-  name: dibs-index-reset
-  namespace: dibs
-  labels:
-    app.kubernetes.io/name: dibs-index-reset
-spec:
-  backoffLimit: 0
-  activeDeadlineSeconds: 300
-  template:
-    metadata:
-      labels:
-        app.kubernetes.io/name: dibs-index-reset
-    spec:
-      restartPolicy: Never
-      automountServiceAccountToken: false
-      securityContext:
-        runAsNonRoot: true
-        runAsUser: 65532
-        runAsGroup: 65532
-        seccompProfile: {type: RuntimeDefault}
-      containers:
-        - name: reset
-          image: docker.io/library/busybox:1.37.0@sha256:a7dbc319b1438115a207e11930dc4bb3e643dcb3ec0bdd694bb36cd8fad289ec
-          command: ["rm", "-f", "/data/ideas/index.json"]
-          resources:
-            requests: {cpu: 10m, memory: 16Mi}
-            limits: {memory: 64Mi}
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities: {drop: ["ALL"]}
-          volumeMounts:
-            - {name: data, mountPath: /data}
-      volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: dibs-data-rwx
-EOF
-kubectl -n dibs wait --for=condition=complete job/dibs-index-reset --timeout=120s
+#    The wait bails out on a failed or timed-out Job on purpose: the
+#    restart must not run until the reset is confirmed complete, or the
+#    visibility repair silently never happens. Then resume
+#    auto-rollout.
+kubectl -n dibs apply -f deploy/index-reset-job.yaml
+kubectl -n dibs wait --for=condition=complete job/dibs-index-reset --timeout=120s \
+  || { echo "index-reset job did not complete — not restarting; inspect it (kubectl -n dibs describe job dibs-index-reset) before re-running" >&2; exit 1; }
 kubectl -n dibs delete job dibs-index-reset
 kubectl -n dibs rollout restart deploy/dibs
 kubectl -n dibs rollout status deploy/dibs --timeout=180s
@@ -330,16 +305,18 @@ kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-
 
 Scale back down promptly: the JSON store is single-writer and
 [rollout-558.md](rollout-558.md) rules out extra steady-state replicas for
-it. The two-pod window — step 2 until the step-5 restart completes — is a
-handoff, not a locking mechanism: it needs a window with no user
-traffic, not just few mutations — even reading an idea's suggestions
-rewrites the index — and it does not close at step 4, because the
-step-5 restart overlaps two pods the same way. The index rebuild and
-restart in step 5 re-adopt idea files whose index rows were dropped and
-restore each idea's visibility from its file, but they cannot recover
-writes to `notifications.json`, `repos.json`, `repo-news.json` or
-`repo-history.json` that the other pod overwrote, nor the losing side of
-two concurrent changes to the same idea.
+it. The two-pod window is a handoff, not a locking mechanism: it needs
+the no-traffic window stated above, and it does not close at step 4 —
+the step-5 restart overlaps two pods the same way. The step-5 rebuild
+re-adopts idea files whose index rows were dropped and restores each
+idea's visibility from its file, but it cannot repair the losing side of
+two concurrent changes to the same idea, owner-edited registry fields in
+`repos.json` (accepting ideas, topics, appetite, ticker symbols), or
+`notifications.json`.
+The rest of the cross-overwritten stores recovers on its own once the
+window closes: the hub sync re-merges the hub-sourced half of
+`repos.json`, the history backfiller refetches `repo-history.json` from
+GitHub, and the news generator regenerates `repo-news.json`.
 
 If scaling to 2 is not possible and the maintenance must proceed, the
 alternative is a deliberate, scheduled outage: temporarily patch the budget

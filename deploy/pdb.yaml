@@ -5,8 +5,8 @@
 # only after the fact). The drain procedure (deploy/README.md, "Node drains
 # and voluntary disruption") scales the Deployment to 2 replicas first —
 # a two-pod RWX overlap like the RollingUpdate strategy's, but longer
-# and not as safe; that section states the window and its data-loss
-# modes — and back to 1 afterwards. To accept a deliberate, scheduled outage
+# and not as safe (that section states the window and its data-loss
+# modes) — and back to 1 afterwards. To accept a deliberate, scheduled outage
 # instead, patch minAvailable to 0 for the window, drain, and re-apply this
 # manifest; such an outage consumes the error budget (runbooks/slo.md).
 apiVersion: policy/v1
