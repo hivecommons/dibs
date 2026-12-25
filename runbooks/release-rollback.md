@@ -52,15 +52,11 @@ Preferred: return to the previous ReplicaSet.
 
 ```sh
 kubectl -n dibs rollout undo deploy/dibs
-kubectl -n dibs rollout status deploy/dibs --timeout=120s
-```
-
-`rollout undo` also replaces the Deployment's annotations with the ones saved
-on the old ReplicaSet, which can drop the pause you just set. With automatic
-rollouts enabled, set it again right after the undo:
-
-```sh
+# Only with automatic rollouts enabled: `undo` replaces the Deployment's
+# annotations with the ones saved on the old ReplicaSet, which can drop the
+# pause, so set it again before waiting on the rollout.
 kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause=true --overwrite
+kubectl -n dibs rollout status deploy/dibs --timeout=120s
 ```
 
 If the manifest uses `:latest`, `rollout undo` reverts only the pod template
