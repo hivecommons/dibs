@@ -16,6 +16,11 @@ is not yet known. If a recent merge is the obvious cause, go straight to
    - `readyz store ping failed` lines carry the filesystem error in `err`.
    - `metrics http` JSON lines (`method`, `route`, `status`=5xx, `count`, `avg_ms`) are
      flushed periodically and show which route groups are failing or slow.
+   - `api internal error` and `intake internal error` lines carry the cause of
+     a 500 in `err`, with the `method` and `route` that failed.
+   - `admin rematch failed` lines (`idea_id`, `job_id`, `err`) record why a
+     background admin rematch failed; it has already answered 202, so no 5xx
+     is counted.
 
 ## 2. Decide
 
@@ -115,7 +120,8 @@ No alert covers this; headroom is checked by hand (see
 File Storage quota, makes store writes fail:
 
 - Mutating routes answer 500 `internal error` while reads keep working, so
-  `DibsHigh5xxRatio` is usually the first alert. The handlers do not log the
+  `DibsHigh5xxRatio` is usually the first alert. The `err` of the
+  `api internal error` or `intake internal error` log line carries the
   filesystem error.
 - `/readyz` can stay 200: its probe creates an empty file, which may still
   succeed when there is no room for data. When it does fail, the
