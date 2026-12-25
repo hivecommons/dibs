@@ -93,8 +93,8 @@ func TestUploadUntypedErrorLogsCause(t *testing.T) {
 	if m := recordAttr(r, "method"); m != http.MethodPost {
 		t.Fatalf("method attr = %q, want POST", m)
 	}
-	if route := recordAttr(r, "route"); route != "/api/intake" {
-		t.Fatalf("route attr = %q, want the route pattern /api/intake", route)
+	if route := recordAttr(r, "route"); route != "POST /api/intake" {
+		t.Fatalf("route attr = %q, want the route pattern POST /api/intake", route)
 	}
 	if e := recordAttr(r, "err"); e == "" {
 		t.Fatalf("err attr missing from record %+v", r)
@@ -133,7 +133,7 @@ func TestChunkFinishReadFailureLogsCause(t *testing.T) {
 	if !ok {
 		t.Fatalf("no intake internal error record logged; got %+v", logs.records)
 	}
-	if route := recordAttr(r, "route"); route != "/api/intake/audio/{id}/finish" {
+	if route := recordAttr(r, "route"); route != "POST /api/intake/audio/{id}/finish" {
 		t.Fatalf("route attr = %q, want the route pattern, not the raw path", route)
 	}
 	if e := recordAttr(r, "err"); e == "" {

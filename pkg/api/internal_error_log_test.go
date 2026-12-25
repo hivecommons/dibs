@@ -91,8 +91,8 @@ func TestInternalErrorLogsCause(t *testing.T) {
 	if m := recordAttr(r, "method"); m != http.MethodGet {
 		t.Fatalf("method attr = %q, want GET", m)
 	}
-	if route := recordAttr(r, "route"); route != "/api/admin/ideas" {
-		t.Fatalf("route attr = %q, want the route pattern /api/admin/ideas", route)
+	if route := recordAttr(r, "route"); route != "GET /api/admin/ideas" {
+		t.Fatalf("route attr = %q, want the route pattern GET /api/admin/ideas", route)
 	}
 	if e := recordAttr(r, "err"); e != errBoom.Error() {
 		t.Fatalf("err attr = %q, want the underlying %q", e, errBoom.Error())
@@ -133,7 +133,7 @@ func TestAdminRematchFailureLogsCause(t *testing.T) {
 	// Wrap a real engine so the promoted CatalogFingerprint call works;
 	// RematchIdea itself fails before touching it.
 	a.Engine = &faultMatcher{
-		Matcher:    match.Engine{Store: a.Store.(*store.Store), Registry: a.Registry.(*registry.Registry)},
+		Matcher:    &match.Engine{Store: a.Store.(*store.Store), Registry: a.Registry.(*registry.Registry)},
 		rematchErr: errBoom,
 	}
 	idea := mustCreate(t, a, "alice", "Rematchable", store.VisibilityPublic, store.StatusDraft)
