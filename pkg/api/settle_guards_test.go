@@ -105,3 +105,31 @@ func TestUpdateIdeaKeepsConcurrentAccept(t *testing.T) {
 		t.Fatalf("after racing PUT: status=%s title=%q, want accepted and the edit", got.Status, got.Title)
 	}
 }
+
+// TestUpdateIdeaPinsLegacySettledTime: a settled record from before SettledAt
+// existed falls back to UpdatedAt, so a PUT must pin it before bumping that.
+func TestUpdateIdeaPinsLegacySettledTime(t *testing.T) {
+	a, mux := newAPIFixture(t)
+	idea := mustCreate(t, a, "alice", "Legacy", store.VisibilityPublic, store.StatusOffered)
+	legacy, err := a.Store.Mutate(idea.ID, true, func(i *store.Idea) error {
+		i.Status = store.StatusSettled
+		i.SettledAt = time.Time{}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("seed legacy settled idea: %v", err)
+	}
+
+	rec := do(t, mux, ident("alice"), "PUT", "/api/ideas/"+idea.ID,
+		`{"title":"Legacy","body":"body of Legacy","visibility":"private"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT: status=%d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	got, err := a.Store.Get(idea.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !got.SettledAt.Equal(legacy.UpdatedAt) {
+		t.Fatalf("legacy settle time not pinned: settledAt=%v, want %v", got.SettledAt, legacy.UpdatedAt)
+	}
+}

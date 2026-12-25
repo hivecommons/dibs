@@ -661,6 +661,11 @@ func (a *API) handleUpdateIdea(w http.ResponseWriter, r *http.Request) {
 			i.SuggestionsSeenAt = time.Time{}
 		}
 		i.Visibility = in.Visibility
+		// Pin a legacy settle time before Mutate moves UpdatedAt, or the
+		// credit wall re-dates the idea to this edit.
+		if i.Status == store.StatusSettled && i.SettledAt.IsZero() {
+			i.SettledAt = i.UpdatedAt
+		}
 		return nil
 	})
 	if err != nil {
