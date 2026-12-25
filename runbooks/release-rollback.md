@@ -24,9 +24,10 @@ needs the manual steps below.
 The automatic rollback reverts the image only. Other `deploy/deployment.yaml`
 changes from the failed release (limits, probes, env, volumes) stay applied. If
 one of them caused the failure, the rollback does not finish either (the issue
-or job log says `manual action needed`), and the unfinished rollout makes every
-later run skip new pins as `deployment not steady`, without failing. Follow
-[Roll back](#3-roll-back) even though the old pod is still serving.
+or job log says the previous image did not finish rolling out), and the
+unfinished rollout makes every later run skip new pins as `deployment not
+steady`, without failing. Follow [Roll back](#3-roll-back) even though the old
+pod is still serving.
 
 For either case, **pause the job first**
 (`kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause=true --overwrite`)
@@ -83,6 +84,15 @@ the job applies together with the Deployment. If the bad release changed
 git show <good-commit>:deploy/ingress.yaml | kubectl apply -f -
 ```
 
+Reverting the pin alone does not finish the recovery either: the job applies
+the whole `main` copy of `deploy/deployment.yaml` and `deploy/ingress.yaml`,
+and the pin-bump workflow rewrites only the image line, so the next bump
+reapplies a bad probe, env, limit or Ingress rule that is still on `main`.
+Revert or fix the offending manifest change on `main` before removing the
+pause (step 5). A bad Ingress can go unnoticed after that, because the job
+checks `/healthz` and `/readyz` through the in-cluster Service, not the
+public host.
+
 If the manifest uses `:latest`, `rollout undo` reverts only the pod template
 and may pull the same moving tag again. Pin the last known-good commit sha
 instead (find it from the previous `version` in `/healthz`, the release
@@ -114,7 +124,9 @@ same sha in a PR, so the next `kubectl apply -f deploy/` does not undo it.
 4. Write a postmortem from [postmortem-template.md](postmortem-template.md)
    for any budget-consuming incident.
 5. Resume automatic rollouts once `main` pins a good digest (the pin revert or
-   the fix is merged):
+   the fix is merged) and any `deploy/deployment.yaml` or `deploy/ingress.yaml`
+   change from the failed release is reverted or fixed on `main` — the next
+   bump rewrites only the image line and reapplies the rest:
    `kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-`.
    Until then every later pin is skipped, security fixes included, and no
    alert fires.

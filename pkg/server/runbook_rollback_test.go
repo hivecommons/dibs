@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 )
 
@@ -35,5 +36,29 @@ func TestRunbooksNameTheRevisionWhenUndoingARollout(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no rollout undo command found; update this test if the rollback procedure changed")
+	}
+}
+
+// The autodeploy job applies the whole `main` copy of deploy/deployment.yaml
+// and deploy/ingress.yaml, while the pin-bump workflow rewrites only the
+// image line. Resuming on a good pin alone would let the next bump reapply a
+// bad probe, env, limit or Ingress rule that is still on `main`, so the
+// runbook's resume step must also condition removing the pause on the
+// offending manifest change being reverted or fixed there.
+func TestRunbookResumeRequiresManifestRevertOnMain(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join(runbooksDir, "release-rollback.md"))
+	if err != nil {
+		t.Fatalf("read release-rollback.md: %v", err)
+	}
+	joined := strings.Join(strings.Fields(string(raw)), " ")
+	i := strings.Index(joined, "Resume automatic rollouts")
+	if i < 0 {
+		t.Fatal("release-rollback.md lost its resume-automatic-rollouts step; update this test if the rollback procedure changed")
+	}
+	resume := joined[i:]
+	for _, needle := range []string{"deployment.yaml", "ingress.yaml", "main", "revert"} {
+		if !strings.Contains(resume, needle) {
+			t.Errorf("the resume step must condition removing the pause on the offending manifest change being reverted or fixed on `main`; %q is missing from it", needle)
+		}
 	}
 }
