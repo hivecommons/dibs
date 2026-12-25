@@ -20,7 +20,7 @@ func (a *API) HandleRepoQR(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "repo not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	url := rp.ContributeURL
@@ -29,7 +29,7 @@ func (a *API) HandleRepoQR(w http.ResponseWriter, r *http.Request) {
 	}
 	png, err := qrcode.Encode(url, qrcode.Medium, 512)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	w.Header().Set("Content-Type", "image/png")

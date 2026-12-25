@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -90,6 +91,27 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// internalError records why a handler failed — the underlying error with
+// the request method and route pattern (the pattern, never the raw path,
+// so a private idea ID cannot reach the log) — then writes the same fixed
+// 500 body these sites have always returned (hivecommons/dibs#762).
+func internalError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Error("api internal error", "method", r.Method, "route", r.Pattern, "err", err)
+	writeError(w, http.StatusInternalServerError, "internal error")
+}
+
+// writeStoreError writes a store error's HTTP response, mapping it exactly
+// as storeErrStatus does. Only the internal-error arm logs: it records the
+// underlying cause before the same generic 500 body goes out.
+func writeStoreError(w http.ResponseWriter, r *http.Request, err error) {
+	status, msg := storeErrStatus(err)
+	if status == http.StatusInternalServerError {
+		internalError(w, r, err)
+		return
+	}
+	writeError(w, status, msg)
 }
 
 func identity(r *http.Request) *auth.Identity {
@@ -223,7 +245,7 @@ func (a *API) handleAdminIdeas(w http.ResponseWriter, r *http.Request) {
 	}
 	ideas, err := a.Store.ListAll()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	out := make([]adminIdea, 0, len(ideas))
@@ -257,14 +279,13 @@ func (a *API) handleAdminRematch(w http.ResponseWriter, r *http.Request) {
 	}
 	idea, err := a.Store.Get(r.PathValue("id"))
 	if err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	persist := r.URL.Query().Get("dry") != "1"
 	dry := !persist
 	if !dry {
-		a.tryApplyDryRematch(w, idea)
+		a.tryApplyDryRematch(w, r, idea)
 		return
 	}
 
@@ -306,7 +327,7 @@ func (a *API) pruneRematchJobsLocked(now time.Time) {
 	}
 }
 
-func (a *API) tryApplyDryRematch(w http.ResponseWriter, idea *store.Idea) bool {
+func (a *API) tryApplyDryRematch(w http.ResponseWriter, r *http.Request, idea *store.Idea) bool {
 	a.rematchMu.Lock()
 	if a.rematchJobs == nil {
 		a.rematchJobs = map[string]*adminRematchJob{}
@@ -337,7 +358,7 @@ func (a *API) tryApplyDryRematch(w http.ResponseWriter, idea *store.Idea) bool {
 			writeError(w, http.StatusConflict, "no completed dry run to apply")
 			return true
 		}
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return true
 	}
 	a.rematchMu.Lock()
@@ -372,6 +393,10 @@ func (a *API) runAdminRematch(parent context.Context, idea *store.Idea, persist 
 	if err != nil {
 		job.Status = "error"
 		job.Error = "rematch failed"
+		// The request already returned 202, so no 5xx is counted and the
+		// job body stays generic: this log line is the only trace of why
+		// the rematch failed (hivecommons/dibs#762).
+		slog.Error("admin rematch failed", "idea_id", idea.ID, "dry_run", job.Dry, "job_id", job.ID, "err", err)
 		return
 	}
 	job.Status = "done"
@@ -456,14 +481,14 @@ func (a *API) handleListIdeas(w http.ResponseWriter, r *http.Request) {
 	case "", "mine":
 		ideas, err := a.Store.ListByAuthor(id.Username)
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal error")
+			internalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, ideas)
 	case "public":
 		ideas, err := a.Store.ListPublic()
 		if err != nil {
-			writeError(w, http.StatusInternalServerError, "internal error")
+			internalError(w, r, err)
 			return
 		}
 		out := make([]*store.Idea, 0, len(ideas))
@@ -500,8 +525,7 @@ func (a *API) handleCreateIdea(w http.ResponseWriter, r *http.Request) {
 		idea.AuthorDisplay = id.Username
 	}
 	if err := a.Store.Create(idea); err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusCreated, idea)
@@ -517,8 +541,7 @@ func (a *API) loadAuthorized(w http.ResponseWriter, r *http.Request, mustOwn boo
 	id := identity(r)
 	idea, err := a.Store.Get(r.PathValue("id"))
 	if err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return nil
 	}
 	if strings.EqualFold(idea.Author, id.Username) {
@@ -613,8 +636,7 @@ func (a *API) handleUpdateIdea(w http.ResponseWriter, r *http.Request) {
 		idea.Status = in.Status
 	}
 	if err := a.Store.Update(idea); err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, idea)
@@ -626,8 +648,7 @@ func (a *API) handleDeleteIdea(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if err := a.Store.Delete(idea.ID); err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

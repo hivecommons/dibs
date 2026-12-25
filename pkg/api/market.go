@@ -111,7 +111,7 @@ func displaySymbol(idea *store.Idea) string {
 func (a *API) HandleBoard(w http.ResponseWriter, r *http.Request) {
 	ideas, err := a.marketIdeas()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	now := timeNow()
@@ -143,12 +143,12 @@ func (a *API) HandleBoard(w http.ResponseWriter, r *http.Request) {
 func (a *API) HandleTicker(w http.ResponseWriter, r *http.Request) {
 	ideas, err := a.marketIdeas()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	repos, err := a.repoTickers()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	entries := []TickerEntry{}
@@ -200,7 +200,7 @@ type MarketStats struct {
 func (a *API) HandleStats(w http.ResponseWriter, r *http.Request) {
 	all, err := a.Store.ListAll()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	var st MarketStats

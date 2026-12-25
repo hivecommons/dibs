@@ -141,13 +141,13 @@ func HandleChunkStart(w http.ResponseWriter, r *http.Request) {
 	idb := make([]byte, chunkIDBytes)
 	if _, err := rand.Read(idb); err != nil {
 		chunkMu.Unlock()
-		writeError(w, http.StatusInternalServerError, "intake failed")
+		internalError(w, r, err)
 		return
 	}
 	f, err := os.CreateTemp(chunkTempDir, "dibs-audio-*."+ext)
 	if err != nil {
 		chunkMu.Unlock()
-		writeError(w, http.StatusInternalServerError, "intake failed")
+		internalError(w, r, err)
 		return
 	}
 	id := hex.EncodeToString(idb)
@@ -208,7 +208,7 @@ func HandleChunkPut(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if _, err := s.file.Write(data); err != nil {
-			writeError(w, http.StatusInternalServerError, "intake failed")
+			internalError(w, r, err)
 			return
 		}
 		s.size += int64(len(data))
@@ -244,8 +244,12 @@ func HandleChunkFinish(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	data, err := os.ReadFile(s.path)
-	if err != nil || int64(len(data)) != s.size {
-		writeError(w, http.StatusInternalServerError, "intake failed")
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	if int64(len(data)) != s.size {
+		internalError(w, r, fmt.Errorf("assembled recording is %d bytes but tracked %d", len(data), s.size))
 		return
 	}
 	resp, err := ProcessWithContext(r.Context(), "idea."+s.ext, s.ctype, data)
@@ -254,7 +258,7 @@ func HandleChunkFinish(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &ie) {
 			writeError(w, ie.Status, ie.Msg)
 		} else {
-			writeError(w, http.StatusInternalServerError, "intake failed")
+			internalError(w, r, err)
 		}
 		return
 	}

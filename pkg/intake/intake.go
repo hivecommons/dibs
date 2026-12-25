@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/textproto"
@@ -135,7 +136,7 @@ func HandleUpload(w http.ResponseWriter, r *http.Request) {
 		if errors.As(err, &ie) {
 			writeError(w, ie.Status, ie.Msg)
 		} else {
-			writeError(w, http.StatusInternalServerError, "intake failed")
+			internalError(w, r, err)
 		}
 		return
 	}
@@ -385,4 +386,14 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// internalError records why an intake handler failed — the underlying error
+// with the request method and route pattern (the pattern, never the raw
+// path, so a recording session ID cannot reach the log) — then writes the
+// same fixed 500 body these sites have always returned
+// (hivecommons/dibs#762).
+func internalError(w http.ResponseWriter, r *http.Request, err error) {
+	slog.Error("intake internal error", "method", r.Method, "route", r.Pattern, "err", err)
+	writeError(w, http.StatusInternalServerError, "intake failed")
 }
