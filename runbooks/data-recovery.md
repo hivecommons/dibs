@@ -71,6 +71,10 @@ writable only for the restore), with writers stopped as in [Restore](#restore).
 4. Restart: `kubectl -n dibs scale deploy/dibs --replicas=1`.
 5. If only individual `ideas/<id>.json` files were restored and `index.json`
    was not, restore `index.json` from the same backup so listings match.
+6. Check the startup logs for `store reconcile skipped idea file`
+   (`kubectl -n dibs logs deploy/dibs`). Each line names an idea file that is
+   on the volume but not in the index, because it cannot be read (often wrong
+   ownership after a restore) or parsed. Fix the file, then restart the pod.
 
 Leave automatic rollouts paused until the checks below pass; the last one
 resumes them.
