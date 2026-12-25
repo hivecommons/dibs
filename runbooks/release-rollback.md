@@ -52,6 +52,10 @@ Preferred: return to the previous ReplicaSet.
 
 ```sh
 kubectl -n dibs rollout undo deploy/dibs
+# Only with automatic rollouts enabled: `undo` replaces the Deployment's
+# annotations with the ones saved on the old ReplicaSet, which can drop the
+# pause, so set it again before waiting on the rollout.
+kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause=true --overwrite
 kubectl -n dibs rollout status deploy/dibs --timeout=120s
 ```
 
@@ -85,3 +89,8 @@ same sha in a PR, so the next `kubectl apply -f deploy/` does not undo it.
    [data-recovery.md](data-recovery.md).
 4. Write a postmortem from [postmortem-template.md](postmortem-template.md)
    for any budget-consuming incident.
+5. Resume automatic rollouts once `main` pins a good digest (the pin revert or
+   the fix is merged):
+   `kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-`.
+   Until then every later pin is skipped, security fixes included, and no
+   alert fires.

@@ -123,8 +123,10 @@ spec:
           # Needs kube-state-metrics. The CronJob ships suspend: true and is
           # enabled by hand (deploy/README.md "Enable"); once enabled, a
           # suspended CronJob stops every rollout while the service itself
-          # stays healthy. A deliberate pause (deploy/README.md "Pause, retry,
-          # disable") trips this too: acknowledge it for the pause window.
+          # stays healthy. Deliberately suspending the CronJob (the "disable"
+          # command in deploy/README.md "Pause, retry, disable") trips this
+          # too: acknowledge it for that window. The "pause" command there
+          # only annotates the Deployment, which this alert does not see.
           expr: kube_cronjob_spec_suspend{namespace="dibs",cronjob="dibs-autodeploy"} == 1
           for: 5m
           labels:

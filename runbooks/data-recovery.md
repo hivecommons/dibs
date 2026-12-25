@@ -72,6 +72,9 @@ writable only for the restore), with writers stopped as in [Restore](#restore).
 5. If only individual `ideas/<id>.json` files were restored and `index.json`
    was not, restore `index.json` from the same backup so listings match.
 
+Leave automatic rollouts paused until the checks below pass; the last one
+resumes them.
+
 ## Verify
 
 - `curl -fsS <base>/readyz` returns `ok` and the pod is Ready.
@@ -79,3 +82,8 @@ writable only for the restore), with writers stopped as in [Restore](#restore).
   no sustained `status=5xx`.
 - Record what was lost (the window between the backup and the incident) in the
   postmortem ([postmortem-template.md](postmortem-template.md)).
+- Resume automatic rollouts once `main` pins a release you want running (if
+  you rolled back, merge the pin revert or the fix first):
+  `kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause-`.
+  Until then every later pin is skipped, security fixes included, and no
+  alert fires.
