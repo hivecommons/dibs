@@ -19,7 +19,16 @@ image back to the one recorded in the
 `dibs.hivecommons.dev/autodeploy-previous-image` annotation, marks the digest
 in `dibs.hivecommons.dev/autodeploy-failed-image`, and opens or updates an
 `auto-rollout` issue. A release that passes those checks and misbehaves later
-needs the manual steps below. **Pause the job first**
+needs the manual steps below.
+
+The automatic rollback reverts the image only. Other `deploy/deployment.yaml`
+changes from the failed release (limits, probes, env, volumes) stay applied. If
+one of them caused the failure, the rollback does not finish either (the issue
+or job log says `manual action needed`), and the unfinished rollout makes every
+later run skip new pins as `deployment not steady`, without failing. Follow
+[Roll back](#3-roll-back) even though the old pod is still serving.
+
+For either case, **pause the job first**
 (`kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause=true --overwrite`)
 so it cannot roll the bad pin forward again, then revert the pin in a PR.
 
@@ -48,15 +57,30 @@ repo profiles), take a backup before rolling back, per
 
 ## 3. Roll back
 
-Preferred: return to the previous ReplicaSet.
+Preferred: return to the last good ReplicaSet. Name its revision; do not run a
+bare `rollout undo`. After an automatic rollback (`kubectl set image`), the
+revision before the current one is the failed release, so a bare `undo` would
+deploy it again.
 
 ```sh
-kubectl -n dibs rollout undo deploy/dibs
+kubectl -n dibs rollout history deploy/dibs
+# Inspect candidates until the image is the last known-good one and the rest of
+# the template predates the bad release.
+kubectl -n dibs rollout history deploy/dibs --revision=<n>
+kubectl -n dibs rollout undo deploy/dibs --to-revision=<n>
 # Only with automatic rollouts enabled: `undo` replaces the Deployment's
 # annotations with the ones saved on the old ReplicaSet, which can drop the
 # pause, so set it again before waiting on the rollout.
 kubectl -n dibs annotate deploy/dibs dibs.hivecommons.dev/autodeploy-pause=true --overwrite
 kubectl -n dibs rollout status deploy/dibs --timeout=120s
+```
+
+Neither `rollout undo` nor the automatic rollback touches the Ingress, which
+the job applies together with the Deployment. If the bad release changed
+`deploy/ingress.yaml`, apply the copy from the last good commit:
+
+```sh
+git show <good-commit>:deploy/ingress.yaml | kubectl apply -f -
 ```
 
 If the manifest uses `:latest`, `rollout undo` reverts only the pod template
