@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -401,11 +402,16 @@ func New(dir string) (*Store, error) {
 	return s, nil
 }
 
+func warnSkippedIdeaFile(id string, err error) {
+	slog.Warn("store reconcile skipped idea file", "idea_id", id, "err", err)
+}
+
 // reconcileLocked adopts idea files that are missing from the index (e.g.
 // left behind by a crash or failed index write), prunes index rows whose
 // idea file is gone, and rewrites the index if anything changed. Rows whose
 // file cannot be stat'ed for other reasons are kept so disk faults surface.
-// Unreadable or corrupt files are skipped, not adopted.
+// Unreadable or corrupt files are skipped, not adopted, and logged: the
+// idea is missing from listings until the file is fixed.
 func (s *Store) reconcileLocked() error {
 	files, err := os.ReadDir(s.dir)
 	if err != nil {
@@ -423,10 +429,16 @@ func (s *Store) reconcileLocked() error {
 		}
 		raw, err := os.ReadFile(s.ideaPath(id))
 		if err != nil {
+			warnSkippedIdeaFile(id, err)
 			continue
 		}
 		var idea Idea
-		if err := json.Unmarshal(raw, &idea); err != nil || idea.ID != id {
+		if err := json.Unmarshal(raw, &idea); err != nil {
+			warnSkippedIdeaFile(id, err)
+			continue
+		}
+		if idea.ID != id {
+			warnSkippedIdeaFile(id, errors.New("id in file does not match file name"))
 			continue
 		}
 		s.index[id] = indexEntry{ID: id, Author: idea.Author, Visibility: idea.Visibility, Symbol: idea.Symbol, UpdatedAt: idea.UpdatedAt}
