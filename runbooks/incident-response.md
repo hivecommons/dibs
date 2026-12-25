@@ -182,11 +182,21 @@ version and no request-based alert fires.
    kubectl -n dibs logs job/dibs-autodeploy-<timestamp>
    ```
 
-2. `DibsAutodeployJobFailed`: the run already rolled the Deployment back to
-   the previous image and annotated the digest with
+2. `DibsAutodeployJobFailed`: if the job logs say the rollout failed, the run
+   already tried to roll the Deployment back to the previous image (the image
+   only) and annotated the digest with
    `dibs.hivecommons.dev/autodeploy-failed-image`, so every later run skips
    it — production stays on the old image until the pin is reverted or
-   replaced. Read the failure reason in the job logs (the run also tries to
+   replaced. Whatever the `rollback:` log line ended with (`manual rollback
+   needed`, `manual action needed`, or a verified rollback), restore the
+   Deployment with
+   [release-rollback.md, Roll back](release-rollback.md#3-roll-back). It is
+   still mid-rollout — and later runs skip new pins as `deployment not
+   steady` — only when that line says the previous image did not finish
+   rolling out, or `kubectl -n dibs rollout status deploy/dibs` does not
+   finish; a `manual action needed` line about health means the old image is
+   already serving but `/healthz` does not report its version. Read the
+   failure reason in the job logs (the run also tries to
    file an `auto-rollout` issue, best effort and only when the token Secret
    exists). Follow [release-rollback.md](release-rollback.md), then fix the
    pin; the retry and pause commands are in
