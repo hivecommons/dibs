@@ -186,7 +186,7 @@ func TestStoreFailuresMapTo500_IdeaRoutes(t *testing.T) {
 	t.Setenv("DIBS_ADMINS", "root")
 	a, mux := newAPIFixture(t)
 	idea := mustCreate(t, a, "alice", "Fragile", store.VisibilityPublic, store.StatusDraft)
-	withFaultStore(a, "ListAll", "ListByAuthor", "ListPublic", "Update", "Delete")
+	withFaultStore(a, "ListAll", "ListByAuthor", "ListPublic", "Mutate", "Delete")
 
 	cases := []struct {
 		name, method, path, body string

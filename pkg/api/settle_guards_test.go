@@ -85,7 +85,12 @@ func TestSettledIdeaEditKeepsCreditWall(t *testing.T) {
 func TestUpdateIdeaKeepsConcurrentAccept(t *testing.T) {
 	a, mux := newAPIFixture(t)
 	idea := mustCreate(t, a, "alice", "Racing", store.VisibilityPublic, store.StatusOffered)
-	a.Store = &acceptBeforeUpdate{IdeaStore: a.Store, t: t}
+	real := a.Store
+	a.Store = &mutateInterposer{IdeaStore: real, onCall: 1, before: func() {
+		if _, err := real.Transition(idea.ID, store.StatusAccepted); err != nil {
+			t.Fatalf("concurrent accept: %v", err)
+		}
+	}}
 
 	rec := do(t, mux, ident("alice"), "PUT", "/api/ideas/"+idea.ID,
 		`{"title":"Racing edited","body":"body of Racing","visibility":"public"}`)
@@ -99,17 +104,4 @@ func TestUpdateIdeaKeepsConcurrentAccept(t *testing.T) {
 	if got.Status != store.StatusAccepted || got.Title != "Racing edited" {
 		t.Fatalf("after racing PUT: status=%s title=%q, want accepted and the edit", got.Status, got.Title)
 	}
-}
-
-// acceptBeforeUpdate commits an accept right before delegating Update.
-type acceptBeforeUpdate struct {
-	IdeaStore
-	t *testing.T
-}
-
-func (s *acceptBeforeUpdate) Update(idea *store.Idea) error {
-	if _, err := s.IdeaStore.Transition(idea.ID, store.StatusAccepted); err != nil {
-		s.t.Fatalf("concurrent accept: %v", err)
-	}
-	return s.IdeaStore.Update(idea)
 }

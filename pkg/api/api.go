@@ -611,35 +611,63 @@ func (a *API) handleUpdateIdea(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `status must be "draft" or "offered"`)
 		return
 	}
-	// Enforce the lifecycle state machine on the update path too: without
-	// this, a settled idea could be reverted to draft — dropping it from the
-	// public credit wall while keeping its accepted offers, launch target,
-	// and issue URL (see hivecommons/dibs#153). This check runs against the
-	// copy loaded above; Store.Update re-checks the status against the
-	// stored record under its lock, so a concurrent accept or settle is not
-	// overwritten by this stale copy (hivecommons/dibs#345).
-	if in.Status != "" && in.Status != idea.Status && !store.CanTransition(idea.Status, in.Status) {
-		writeError(w, http.StatusBadRequest, "cannot change status "+idea.Status+" to "+in.Status)
-		return
-	}
-	// A settled idea's title and body are what the credit wall shows for the
-	// filed issue; they stay frozen (hivecommons/dibs#344). Store.Update
-	// enforces this under its lock too.
-	if idea.Status == store.StatusSettled && (in.Title != idea.Title || in.Body != idea.Body) {
-		writeError(w, http.StatusBadRequest, "a settled idea's title and body cannot be edited")
-		return
-	}
-	idea.Title = in.Title
-	idea.Body = in.Body
-	idea.Visibility = in.Visibility
-	if in.Status != "" {
-		idea.Status = in.Status
-	}
-	if err := a.Store.Update(idea); err != nil {
+	// Apply the edit inside Store.Mutate so every rule — the settled
+	// freeze, the lifecycle state machine, the match-cache invalidation —
+	// runs against the STORED record, not the copy loadAuthorized returned
+	// before the request body was read. That copy can predate a concurrent
+	// decline or rematch that commits while the client is still sending
+	// the body; writing it back whole would undo the decline (the echoed
+	// status passes CanTransition a second time) or revert fresh matches
+	// (hivecommons/dibs#765). Store.Update stays for its other callers.
+	preReadStatus := idea.Status
+	updated, err := a.Store.Mutate(idea.ID, true, func(i *store.Idea) error {
+		// A settled idea's title and body are what the credit wall shows
+		// for the filed issue; they stay frozen (hivecommons/dibs#344),
+		// checked against the stored record so a concurrent settle cannot
+		// be raced past.
+		if i.Status == store.StatusSettled && (in.Title != i.Title || in.Body != i.Body) {
+			return &store.ValidationError{Msg: "a settled idea's title and body cannot be edited"}
+		}
+		// Enforce the lifecycle state machine on the update path too:
+		// without this, a settled idea could be reverted to draft —
+		// dropping it from the public credit wall while keeping its
+		// accepted offers, launch target, and issue URL
+		// (hivecommons/dibs#153), and a concurrent accept or settle could
+		// be overwritten by the stale copy (hivecommons/dibs#345). A
+		// status equal to the pre-read one is an echo of the copy the
+		// client loaded, not a requested change: when the stored status
+		// moved since (a repo owner declined), the stored status is the
+		// fresher fact and wins (hivecommons/dibs#765).
+		switch {
+		case in.Status == "" || in.Status == i.Status:
+			// Not named, or a no-op: keep the stored status.
+		case in.Status == preReadStatus:
+			// Echo of a stale copy: keep the stored status.
+		case !store.CanTransition(i.Status, in.Status):
+			return &store.ValidationError{Msg: "cannot change status " + i.Status + " to " + in.Status}
+		default:
+			i.Status = in.Status
+		}
+		if in.Title != i.Title || in.Body != i.Body {
+			i.Title = in.Title
+			i.Body = in.Body
+			// A content edit invalidates the cached TLDR and matches so
+			// the match engine recomputes them (mirrors Store.Update).
+			i.TLDR = ""
+			i.Matches = []store.Match{}
+			i.CNCFMatches = []store.CNCFMatch{}
+			i.CNCFCatalogHash = ""
+			i.MatchesUpdatedAt = time.Time{}
+			i.SuggestionsSeenAt = time.Time{}
+		}
+		i.Visibility = in.Visibility
+		return nil
+	})
+	if err != nil {
 		writeStoreError(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, idea)
+	writeJSON(w, http.StatusOK, updated)
 }
 
 func (a *API) handleDeleteIdea(w http.ResponseWriter, r *http.Request) {

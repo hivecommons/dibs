@@ -607,6 +607,12 @@ func (s *Store) readLocked(id string) (*Idea, error) {
 // wall shows for the filed issue. Editing the CONTENT (title/body)
 // invalidates the cached TLDR and matches so the match engine recomputes
 // them.
+//
+// The HTTP update path no longer routes through here: it applies edits
+// inside Mutate against the stored record, because a whole-record write
+// from a pre-read copy could still undo a concurrent decline or revert
+// fresh matches (hivecommons/dibs#765). Update remains for callers that
+// already hold the record they mean to persist (tests).
 func (s *Store) Update(idea *Idea) error {
 	if err := Validate(idea); err != nil {
 		return err
