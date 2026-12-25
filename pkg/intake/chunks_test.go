@@ -288,3 +288,41 @@ func TestChunkFinishSTTFailureStillDiscardsAudio(t *testing.T) {
 		t.Fatalf("audio kept after STT failure: %v", left)
 	}
 }
+
+// A request can look a session up just before an abort or the idle sweep
+// discards it; it must see "gone", not fail on the closed temp file.
+func TestChunkRequestsOnDiscardedSessionReturnNotFound(t *testing.T) {
+	mux, _ := chunkSetup(t)
+	fakeSTT(t, &sttCapture{})
+	id := startSession(t, mux, "audio/webm")
+	s := lookupChunkSession(id)
+	s.mu.Lock()
+	s.discard() // still in the map, as a concurrent request would hold it
+	s.mu.Unlock()
+	if rec := put(mux, id, 0, "AAAA"); rec.Code != 404 {
+		t.Errorf("put = %d %s, want 404", rec.Code, rec.Body)
+	}
+	if rec := do(mux, "POST", "/api/intake/audio/"+id+"/finish", nil); rec.Code != 404 {
+		t.Errorf("finish = %d %s, want 404", rec.Code, rec.Body)
+	}
+}
+
+func TestChunkFinishRefusesTruncatedRecording(t *testing.T) {
+	mux, dir := chunkSetup(t)
+	var cap sttCapture
+	fakeSTT(t, &cap)
+	id := startSession(t, mux, "audio/webm")
+	put(mux, id, 0, "AAAABBBB")
+	if err := os.Truncate(lookupChunkSession(id).path, 4); err != nil {
+		t.Fatal(err)
+	}
+	if rec := do(mux, "POST", "/api/intake/audio/"+id+"/finish", nil); rec.Code != 500 {
+		t.Fatalf("finish = %d %s, want 500", rec.Code, rec.Body)
+	}
+	if cap.data != nil {
+		t.Fatalf("partial recording %q was sent for transcription", cap.data)
+	}
+	if left, _ := os.ReadDir(dir); len(left) != 0 {
+		t.Fatalf("audio left on disk: %v", left)
+	}
+}
