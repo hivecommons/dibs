@@ -23,13 +23,14 @@ func TestRunbooksThatPauseAutodeployAlsoResume(t *testing.T) {
 		if err != nil {
 			t.Fatalf("read %s: %v", f, err)
 		}
-		if !strings.Contains(string(raw), annotation+"=true") {
+		lastPause := strings.LastIndex(string(raw), annotation+"=true")
+		if lastPause < 0 {
 			continue
 		}
 		checked++
 		// kubectl removes an annotation with a trailing "-".
-		if !strings.Contains(string(raw), annotation+"-") {
-			t.Errorf("%s sets %s=true but never removes it", f, annotation)
+		if strings.LastIndex(string(raw), annotation+"-") < lastPause {
+			t.Errorf("%s sets %s=true but does not remove it afterwards", f, annotation)
 		}
 	}
 	if checked == 0 {
