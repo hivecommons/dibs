@@ -36,7 +36,7 @@ type CreditEntry struct {
 func (a *API) HandleCredits(w http.ResponseWriter, r *http.Request) {
 	ideas, err := a.Store.ListSettled()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	entries := []CreditEntry{}
@@ -74,7 +74,7 @@ type IdeatorStats struct {
 func (a *API) handleMyStats(w http.ResponseWriter, r *http.Request) {
 	ideas, err := a.Store.ListByAuthor(identity(r).Username)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	var st IdeatorStats
@@ -115,7 +115,7 @@ type LeaderboardEntry struct {
 func (a *API) HandleLeaderboard(w http.ResponseWriter, r *http.Request) {
 	all, err := a.Store.ListAll()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	byAuthor := map[string][]*store.Idea{}

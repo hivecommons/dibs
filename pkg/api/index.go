@@ -329,7 +329,7 @@ func (a *API) HandleRepoIndex(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, "repo not found")
 			return
 		}
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	// Registry lookup is case-insensitive; events and symbols are keyed by
@@ -337,7 +337,7 @@ func (a *API) HandleRepoIndex(w http.ResponseWriter, r *http.Request) {
 	repoID = rp.RepoID
 	ideas, err := a.Store.ListAll()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	evs := combinedRepoEvents(ideas, a.History, repoID)

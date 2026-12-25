@@ -125,8 +125,7 @@ func (a *API) handleLaunch(w http.ResponseWriter, r *http.Request) {
 
 	if idea.Status != store.StatusIssueLaunched {
 		if _, err := a.Store.Transition(idea.ID, store.StatusIssueLaunched); err != nil {
-			status, msg := storeErrStatus(err)
-			writeError(w, status, msg)
+			writeStoreError(w, r, err)
 			return
 		}
 	}
@@ -187,8 +186,7 @@ func (a *API) handleConfirmIssue(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	// Tell the accepting repo's owner the credited issue landed.

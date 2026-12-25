@@ -91,17 +91,17 @@ func (a *API) handleIdeaMatches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, err := a.Engine.EnsureTLDR(r.Context(), idea); err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	matches, err := a.Engine.MatchesForIdea(r.Context(), idea)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	cncf, err := a.Engine.CNCFMatchesForIdea(r.Context(), idea)
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	views := []matchView{}
@@ -141,8 +141,7 @@ func (a *API) handleIdeaMatchesSeen(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
@@ -168,7 +167,7 @@ func (a *API) handleOffer(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// Not a hive-managed repo: the ideator may still target ANY
 		// open-source GitHub repo — the external path.
-		a.offerExternal(w, idea, in.RepoID)
+		a.offerExternal(w, r, idea, in.RepoID)
 		return
 	}
 	if !rp.AcceptingIdeas {
@@ -192,8 +191,7 @@ func (a *API) handleOffer(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	a.notifyAdd(rp.Owner, notify.KindOffer,
@@ -208,7 +206,7 @@ func (a *API) handleOffer(w http.ResponseWriter, r *http.Request) {
 // settled). A private idea reveals nothing here — nobody on our side can
 // see it, and the reveal happens only when the ideator files the public
 // GitHub issue themselves.
-func (a *API) offerExternal(w http.ResponseWriter, idea *store.Idea, repoID string) {
+func (a *API) offerExternal(w http.ResponseWriter, r *http.Request, idea *store.Idea, repoID string) {
 	if err := settle.ValidateRepoID(repoID); err != nil {
 		writeError(w, http.StatusBadRequest, "not a hive-managed repo — to target any GitHub repo, use the org/repo format")
 		return
@@ -233,8 +231,7 @@ func (a *API) offerExternal(w http.ResponseWriter, idea *store.Idea, repoID stri
 		return nil
 	})
 	if err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	a.notifyAdd(updated.Author, notify.KindOffer,
@@ -275,8 +272,7 @@ func (a *API) handleIdeatorPass(w http.ResponseWriter, r *http.Request) {
 		return nil
 	})
 	if err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
@@ -309,7 +305,7 @@ func (a *API) handleRepoFeed(w http.ResponseWriter, r *http.Request) {
 	}
 	offered, err := a.Store.ListOfferedTo([]string{rp.RepoID})
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	offers := []matchView{}
@@ -319,7 +315,7 @@ func (a *API) handleRepoFeed(w http.ResponseWriter, r *http.Request) {
 
 	publics, err := a.Store.ListPublic()
 	if err != nil {
-		writeError(w, http.StatusInternalServerError, "internal error")
+		internalError(w, r, err)
 		return
 	}
 	candidates := []matchView{}
@@ -379,8 +375,7 @@ func (a *API) handleDecide(w http.ResponseWriter, r *http.Request) {
 	}
 	idea, err := a.Store.Get(in.IdeaID)
 	if err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	offer := idea.OfferTo(rp.RepoID)
@@ -397,7 +392,7 @@ func (a *API) handleDecide(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if err := a.Registry.AddPassedIdea(rp.RepoID, identity(r).Username, idea.ID); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal error")
+			internalError(w, r, err)
 			return
 		}
 		writeJSON(w, http.StatusOK, map[string]string{"result": "passed"})
@@ -423,8 +418,7 @@ func (a *API) handleDecide(w http.ResponseWriter, r *http.Request) {
 			return nil
 		})
 		if err != nil {
-			status, msg := storeErrStatus(err)
-			writeError(w, status, msg)
+			writeStoreError(w, r, err)
 			return
 		}
 		a.notifyAdd(updated.Author, notify.KindDeclined,
@@ -480,8 +474,7 @@ func (a *API) accept(w http.ResponseWriter, r *http.Request, idea *store.Idea, r
 		return nil
 	})
 	if err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	if a.Engine != nil {
@@ -529,8 +522,7 @@ func (a *API) legacySettle(w http.ResponseWriter, r *http.Request, updated *stor
 		return nil
 	})
 	if err != nil {
-		status, msg := storeErrStatus(err)
-		writeError(w, status, msg)
+		writeStoreError(w, r, err)
 		return
 	}
 	a.notifyAdd(settled.Author, notify.KindIssue,
@@ -565,7 +557,7 @@ func (a *API) handleMarkRead(w http.ResponseWriter, r *http.Request) {
 	}
 	if a.Notify != nil {
 		if err := a.Notify.MarkRead(identity(r).Username, in.IDs, in.All); err != nil {
-			writeError(w, http.StatusInternalServerError, "internal error")
+			internalError(w, r, err)
 			return
 		}
 	}

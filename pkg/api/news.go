@@ -17,7 +17,7 @@ func (a *API) HandleRepoNews(w http.ResponseWriter, r *http.Request) {
 				writeError(w, http.StatusNotFound, "repo not found")
 				return
 			}
-			writeError(w, http.StatusInternalServerError, "internal error")
+			internalError(w, r, err)
 			return
 		}
 		// News is keyed by the registered spelling.
