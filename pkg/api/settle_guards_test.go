@@ -85,7 +85,12 @@ func TestSettledIdeaEditKeepsCreditWall(t *testing.T) {
 func TestUpdateIdeaKeepsConcurrentAccept(t *testing.T) {
 	a, mux := newAPIFixture(t)
 	idea := mustCreate(t, a, "alice", "Racing", store.VisibilityPublic, store.StatusOffered)
-	a.Store = &acceptBeforeUpdate{IdeaStore: a.Store, t: t}
+	real := a.Store
+	a.Store = &mutateInterposer{IdeaStore: real, onCall: 1, before: func() {
+		if _, err := real.Transition(idea.ID, store.StatusAccepted); err != nil {
+			t.Fatalf("concurrent accept: %v", err)
+		}
+	}}
 
 	rec := do(t, mux, ident("alice"), "PUT", "/api/ideas/"+idea.ID,
 		`{"title":"Racing edited","body":"body of Racing","visibility":"public"}`)
@@ -101,15 +106,30 @@ func TestUpdateIdeaKeepsConcurrentAccept(t *testing.T) {
 	}
 }
 
-// acceptBeforeUpdate commits an accept right before delegating Update.
-type acceptBeforeUpdate struct {
-	IdeaStore
-	t *testing.T
-}
-
-func (s *acceptBeforeUpdate) Update(idea *store.Idea) error {
-	if _, err := s.IdeaStore.Transition(idea.ID, store.StatusAccepted); err != nil {
-		s.t.Fatalf("concurrent accept: %v", err)
+// TestUpdateIdeaPinsLegacySettledTime: a settled record from before SettledAt
+// existed falls back to UpdatedAt, so a PUT must pin it before bumping that.
+func TestUpdateIdeaPinsLegacySettledTime(t *testing.T) {
+	a, mux := newAPIFixture(t)
+	idea := mustCreate(t, a, "alice", "Legacy", store.VisibilityPublic, store.StatusOffered)
+	legacy, err := a.Store.Mutate(idea.ID, true, func(i *store.Idea) error {
+		i.Status = store.StatusSettled
+		i.SettledAt = time.Time{}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("seed legacy settled idea: %v", err)
 	}
-	return s.IdeaStore.Update(idea)
+
+	rec := do(t, mux, ident("alice"), "PUT", "/api/ideas/"+idea.ID,
+		`{"title":"Legacy","body":"body of Legacy","visibility":"private"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PUT: status=%d body=%s, want 200", rec.Code, rec.Body.String())
+	}
+	got, err := a.Store.Get(idea.ID)
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !got.SettledAt.Equal(legacy.UpdatedAt) {
+		t.Fatalf("legacy settle time not pinned: settledAt=%v, want %v", got.SettledAt, legacy.UpdatedAt)
+	}
 }
