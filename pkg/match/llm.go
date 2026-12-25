@@ -3,8 +3,9 @@
 // endpoint) when configured, with a deterministic keyword/topic-overlap
 // fallback so the product fully works without a gateway. TLDRs and scores
 // are computed lazily and cached on the idea record; the cache invalidates
-// when the idea's content changes (store.Update clears it) or the repo
-// profile changes (fingerprinted via RepoHash).
+// when the idea's content changes (the update path clears it: the HTTP PUT
+// handler inside Store.Mutate, and Store.Update) or the repo profile
+// changes (fingerprinted via RepoHash).
 package match
 
 import (

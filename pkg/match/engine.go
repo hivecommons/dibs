@@ -306,8 +306,10 @@ func (e *Engine) cncfMatchesForIdea(ctx context.Context, idea *store.Idea, persi
 	if e == nil || e.Catalog == nil {
 		return []CNCFMatch{}, nil
 	}
-	// Edits to title/body clear the persisted set in Store.Update, so a hash
-	// match means neither the idea, catalog, nor matching semantics changed.
+	// Edits to title/body clear the persisted set on the idea update path:
+	// the HTTP PUT handler clears it inside Store.Mutate, and Store.Update
+	// does the same for its callers. So a hash match means neither the
+	// idea, catalog, nor matching semantics changed.
 	catalogHash := e.CatalogFingerprint()
 	if persist && idea.CNCFCatalogHash == catalogHash {
 		return append([]CNCFMatch{}, idea.CNCFMatches...), nil
