@@ -106,19 +106,20 @@ spec:
           # Needs kube-state-metrics. The autodeploy CronJob is the only thing
           # that moves the digest pinned on main into the cluster, and its
           # failure reporting (a best-effort GitHub issue) is optional
-          # (cronjob.yaml: the token Secret is optional). backoffLimit is 0 and
-          # a failed run has already rolled back, so a failed Job needs an
-          # operator: the digest is annotated autodeploy-failed-image and
-          # skipped forever after. failedJobsHistoryLimit keeps the failed Job
+          # (cronjob.yaml: the token Secret is optional). backoffLimit is 0, so
+          # a failed Job needs an operator. A run that failed after applying
+          # has rolled back and annotated the digest autodeploy-failed-image,
+          # skipped forever after; a run that failed earlier changed nothing
+          # and the next run tries again. failedJobsHistoryLimit keeps the failed Job
           # (and this series) visible until five newer failed Jobs evict it,
-          # so the alert stays on while the pin is skipped.
+          # so the alert stays on until an operator deletes it.
           expr: sum(kube_job_status_failed{namespace="dibs",job_name=~"dibs-autodeploy-.*"}) > 0
           for: 5m
           labels:
             severity: warning
           annotations:
             runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#9-auto-rollout-alerts
-            summary: An autodeploy rollout Job failed and was rolled back; production stays on the previous image until the pin is fixed.
+            summary: An autodeploy Job failed; new pins may not be reaching production. Check the job log before rolling anything back.
         - alert: DibsAutodeploySuspended
           # Needs kube-state-metrics. The CronJob ships suspend: true and is
           # enabled by hand (deploy/README.md "Enable"); once enabled, a

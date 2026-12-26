@@ -182,7 +182,32 @@ version and no request-based alert fires.
    kubectl -n dibs logs job/dibs-autodeploy-<timestamp>
    ```
 
-2. `DibsAutodeployJobFailed`: if the job logs say the rollout failed, the run
+2. `DibsAutodeployJobFailed`: first check whether the run got as far as the
+   cluster. If the job log has neither a `backup verified:` line nor a
+   `rollback:` line, it died before applying anything: **do not roll back**,
+   which would move a healthy Deployment to an older release. No pin is
+   marked failed and no issue is filed, so every later run tries again. Fix
+   what the log names:
+
+   - `cannot resolve` or `cannot fetch`: the job cannot reach GitHub.
+   - `backup:`, or a `tar`, `sha256sum` or `No space left on device` error:
+     the pre-rollout backup failed. For a missing `ideas/index.json`, see
+     [data-recovery.md](data-recovery.md). Old backups are pruned only after a
+     new one verifies, so a full `dibs-backups` volume stays full until you
+     copy off and delete the oldest `dibs-data-*` files from a one-off pod
+     that mounts that claim.
+   - a rejected pin or manifest (`pin is not`, `unexpected shape`,
+     `server-side dry run rejected`): fix `deploy/` on `main`.
+
+   Then delete the failed Jobs (`kubectl -n dibs delete job <name>`) to clear
+   the alert.
+
+   If the log has `backup verified:` but ends with neither `rolled out` nor
+   `rollback:`, or the log is gone, the run may have stopped mid-apply:
+   compare the live image with the pin in `deploy/deployment.yaml` and check
+   `kubectl -n dibs rollout status deploy/dibs` before changing anything.
+
+   If the job logs say the rollout failed, the run
    already tried to roll the Deployment back to the previous image (the image
    only) and annotated the digest with
    `dibs.hivecommons.dev/autodeploy-failed-image`, so every later run skips
