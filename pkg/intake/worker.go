@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"os"
 	"os/exec"
 	"runtime/debug"
@@ -119,6 +120,12 @@ func extractInWorker(ctx context.Context, exe, ext string, data []byte) (string,
 	cmd.Stderr = stderr
 	cmd.WaitDelay = time.Second
 	if err := cmd.Run(); err != nil {
+		// The upload is answered 400, so no 5xx is counted: log the failure
+		// here. Stderr is left out because a parser error can quote the
+		// private document. A canceled request is not a failure.
+		if !errors.Is(ctx.Err(), context.Canceled) {
+			slog.Warn("intake extraction worker failed", "ext", ext, "err", err, "timed_out", errors.Is(ctx.Err(), context.DeadlineExceeded))
+		}
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("extraction worker: %w", ctx.Err())
 		}

@@ -243,6 +243,8 @@ func TranscribeWithContext(ctx context.Context, filename, contentType string, da
 		return "", err
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		// Status only: the upstream body may echo the request.
+		slog.Warn("intake transcription upstream error", "status", resp.StatusCode)
 		return "", &Error{Status: http.StatusBadGateway, Msg: "audio transcription failed"}
 	}
 	return out.Text, nil

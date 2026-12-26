@@ -18,6 +18,13 @@ is not yet known. If a recent merge is the obvious cause, go straight to
      flushed periodically and show which route groups are failing or slow.
    - `api internal error` and `intake internal error` lines carry the cause of
      a 500 in `err`, with the `method` and `route` that failed.
+   - `intake extraction worker failed` lines (`ext`, `err`, `timed_out`)
+     record why a document upload was answered 400, so no 5xx is counted.
+     `exit status 1` is usually an unreadable document; `exit status 2`,
+     `signal: killed` or a start error across many uploads points at the
+     worker (memory budget, timeout or binary).
+   - `intake transcription upstream error` lines carry the `status` the
+     speech-to-text service returned (401/403: check `DIBS_STT_KEY`).
    - `admin rematch failed` lines (`idea_id`, `job_id`, `err`) record why a
      background admin rematch failed; it has already answered 202, so no 5xx
      is counted.
