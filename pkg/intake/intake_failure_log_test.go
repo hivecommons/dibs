@@ -57,3 +57,39 @@ func TestTranscriptionUpstreamErrorLogsStatus(t *testing.T) {
 		return true
 	})
 }
+
+// A proxy or gateway in front of the STT service can answer with a
+// non-JSON body; the failure must still be logged.
+func TestTranscriptionUpstreamErrorLogsStatusForNonJSONBody(t *testing.T) {
+	for name, body := range map[string]string{
+		"html":  "<html><body>401 Unauthorized secret upstream detail</body></html>",
+		"text":  "Unauthorized secret upstream detail",
+		"empty": "",
+	} {
+		t.Run(name, func(t *testing.T) {
+			sttServer(t, func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(http.StatusUnauthorized)
+				w.Write([]byte(body))
+			})
+			logs := captureLogs(t)
+
+			if _, err := TranscribeWithContext(context.Background(), "idea.wav", "audio/wav", []byte(wavHeader)); err == nil {
+				t.Fatal("TranscribeWithContext succeeded, want upstream failure")
+			}
+
+			r, ok := logs.find("intake transcription upstream error")
+			if !ok {
+				t.Fatalf("no upstream error record; got %+v", logs.records)
+			}
+			if got := recordAttr(r, "status"); got != "401" {
+				t.Fatalf("status attr = %q, want 401", got)
+			}
+			r.Attrs(func(a slog.Attr) bool {
+				if strings.Contains(a.Value.String(), "secret upstream detail") {
+					t.Fatalf("upstream body leaked into log attr %q", a.Key)
+				}
+				return true
+			})
+		})
+	}
+}
