@@ -17,7 +17,8 @@ dibs on ideas: great insight, but no time, tooling, or inclination to write
 code — with **hive-managed repositories**: projects that use Hive to run
 coding agents under maintainer-chosen rules.
 
-1. **Ideators post ideas** — public or private — in plain language / markdown.
+1. **Ideators post ideas** — public or private — in plain language / markdown;
+   an admin reviews each new or edited idea before it is matched or listed.
 2. **Repos opt in** to receive ideas, declaring topics and appetite.
 3. **A language model (LLM) matches** ideas to repos that want them; both the
    idea contributor and the receiving project must accept the match.
@@ -57,10 +58,16 @@ surface; posting needs a Hive Hub sign-in and filing the issue needs a GitHub ac
 
 1. Sign in and describe your idea in plain language. Choose public or private
    deliberately; unsettled private ideas are not included in the public wall.
-2. Review suggested repositories and offer the idea to a suitable project.
-   For Hive-managed targets, both sides accept before issue filing.
-3. Open the prefilled GitHub issue, review it, and file it yourself.
-4. Confirm the resulting issue URL in Dibs. This step is **settlement**:
+2. Wait for moderation review. Every new idea starts **awaiting review**
+   (`pending`): until a Dibs admin approves it, only you and admins can see it,
+   and matching and offers are unavailable. Editing an idea's content returns
+   it to review. Your idea shows a moderation chip with any reviewer reason;
+   see [moderation](docs/credit-wall-api.md) for the states.
+3. Once approved, review suggested repositories and offer the idea to a
+   suitable project. For Hive-managed targets, both sides accept before issue
+   filing.
+4. Open the prefilled GitHub issue, review it, and file it yourself.
+5. Confirm the resulting issue URL in Dibs. This step is **settlement**:
    it records the handoff, not completion of the proposed work. Confirming also
    publishes the credit facts above, even for an idea marked private.
 
@@ -187,7 +194,7 @@ Available tools:
 |---|---|---|
 | `submit_idea(title, description, tags?)` | Required | Creates a private draft idea owned by you and returns its id and API URL |
 | `list_my_ideas()` | Required | Lists your ideas with lifecycle phase/status |
-| `get_idea(id)` | Optional for public ideas; required for private ideas (author, or owner of a repo holding a pending or accepted offer) | Shows detail, matches, offers, and settlement state |
+| `get_idea(id)` | Optional for approved public ideas; otherwise required. Ideas not yet approved: author or admin only. Private ideas: author, or owner of a repo holding a pending or accepted offer | Shows detail, moderation state, matches, offers, and settlement state |
 | `list_repos()` | Not required | Lists registered repo venues |
 
 ### Token
