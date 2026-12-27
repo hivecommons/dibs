@@ -275,11 +275,11 @@ func TestContentEditReturnsToPending(t *testing.T) {
 		t.Fatalf("visibility change: state=%q rev=%d, want approved/0", vis.ModerationState, vis.ContentRev)
 	}
 
-	for _, edit := range []func(i *Idea){
-		func(i *Idea) { i.Title = "New title" },
-		func(i *Idea) { i.Body = "New body" },
-		func(i *Idea) { i.Tags = []string{"new-tag"} },
-		func(i *Idea) { i.Tags = []string{"other-tag"} }, // same length, different tag
+	for _, edit := range []func(*Idea) error{
+		func(i *Idea) error { i.Title = "New title"; return nil },
+		func(i *Idea) error { i.Body = "New body"; return nil },
+		func(i *Idea) error { i.Tags = []string{"new-tag"}; return nil },
+		func(i *Idea) error { i.Tags = []string{"other-tag"}; return nil }, // same length, different tag
 	} {
 		// Re-approve, then edit.
 		if _, err := s.Moderate(idea.ID, ModerationApproved, "root", "", s.mustRev(t, idea.ID)); err != nil {
@@ -477,7 +477,7 @@ func TestModerationStatePersistedAcrossReopen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read idea file: %v", err)
 	}
-	if !strings.Contains(string(raw), `"moderationState":"rejected"`) {
+	if !strings.Contains(string(raw), `"moderationState": "rejected"`) {
 		t.Fatalf("idea file missing moderation state: %s", raw)
 	}
 	s2, err := New(dir)
