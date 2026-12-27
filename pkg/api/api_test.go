@@ -580,7 +580,18 @@ func TestUpdateIdea(t *testing.T) {
 		t.Fatalf("updated idea = %+v", got)
 	}
 
-	// Write access is author-only even on public ideas: 403, not 404.
+	// The content edit returned the idea to pending review, so it is hidden
+	// from non-authors: 404.
+	rec = do(t, mux, ident("bob"), "PUT", "/api/ideas/"+idea.ID,
+		`{"title":"Hijack","body":"b","visibility":"public"}`)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("non-author update on pending: %d, want 404", rec.Code)
+	}
+	if _, err := a.Store.Moderate(idea.ID, store.ModerationApproved, "root", "", got.ContentRev); err != nil {
+		t.Fatalf("re-approve: %v", err)
+	}
+
+	// Write access is author-only even on approved public ideas: 403, not 404.
 	rec = do(t, mux, ident("bob"), "PUT", "/api/ideas/"+idea.ID,
 		`{"title":"Hijack","body":"b","visibility":"public"}`)
 	if rec.Code != http.StatusForbidden {

@@ -167,8 +167,8 @@ func TestRepoEventsAndCombinedAreSortedOldestFirst(t *testing.T) {
 	newer := time.Date(2026, 8, 20, 10, 0, 0, 0, time.UTC)
 	older := newer.Add(-48 * time.Hour)
 	ideas := []*store.Idea{
-		{ID: "b", Status: store.StatusSettled, TargetRepo: "org/repo", UpdatedAt: newer},
-		{ID: "a", Status: store.StatusSettled, TargetRepo: "org/repo", UpdatedAt: older},
+		{ID: "b", Status: store.StatusSettled, TargetRepo: "org/repo", UpdatedAt: newer, ModerationState: store.ModerationApproved},
+		{ID: "a", Status: store.StatusSettled, TargetRepo: "org/repo", UpdatedAt: older, ModerationState: store.ModerationApproved},
 	}
 	evs := repoEvents(ideas, "org/repo", nil)
 	if len(evs) != 2 || !evs[0].at.Equal(older) || !evs[1].at.Equal(newer) {

@@ -129,7 +129,8 @@ func TestRepoEventsWeights(t *testing.T) {
 	ideas := []*store.Idea{
 		{
 			ID: "a", Status: store.StatusSettled, TargetRepo: "org/repo",
-			UpdatedAt: ts(t, "2026-08-12T12:00:00Z"),
+			ModerationState: store.ModerationApproved,
+			UpdatedAt:       ts(t, "2026-08-12T12:00:00Z"),
 			Offers: []store.Offer{{
 				RepoID: "org/repo", Status: store.OfferAccepted,
 				CreatedAt: ts(t, "2026-08-09T12:00:00Z"), DecidedAt: &decided,
@@ -200,7 +201,8 @@ func TestCombinedRepoEventsDedupesBackfilledIdeas(t *testing.T) {
 	}
 	ideas := []*store.Idea{{
 		ID: "a", Status: store.StatusSettled, TargetRepo: "org/repo",
-		UpdatedAt: ts(t, "2026-08-19T10:00:00Z"),
+		ModerationState: store.ModerationApproved,
+		UpdatedAt:       ts(t, "2026-08-19T10:00:00Z"),
 	}}
 	evs := combinedRepoEvents(ideas, hist, "org/repo")
 	if len(evs) != 1 {

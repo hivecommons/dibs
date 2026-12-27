@@ -238,7 +238,7 @@ func TestDownstreamWritesBlockedWhilePending(t *testing.T) {
 	if rec := do(t, mux, ident("bob"), "POST", "/api/ideas/"+idea.ID+"/offer", `{"repoID":"kubestellar/dibs"}`); rec.Code != http.StatusBadRequest {
 		t.Fatalf("offer while pending: %d, want 400", rec.Code)
 	}
-	if rec := do(t, mux, ident("bob"), "POST", "/api/ideas/"+idea.ID+"/matches", ""); rec.Code != http.StatusBadRequest {
+	if rec := do(t, mux, ident("bob"), "GET", "/api/ideas/"+idea.ID+"/matches", ""); rec.Code != http.StatusBadRequest {
 		t.Fatalf("matches while pending: %d, want 400", rec.Code)
 	}
 	if rec := do(t, mux, ident("bob"), "POST", "/api/ideas/"+idea.ID+"/launch", `{}`); rec.Code != http.StatusBadRequest {

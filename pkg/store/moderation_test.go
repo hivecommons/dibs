@@ -382,9 +382,8 @@ func TestListFiltersModeration(t *testing.T) {
 	mk := func(author, title string, state string) *Idea {
 		idea := validIdea(author)
 		idea.Title = title
-		if state != "" {
-			idea.ModerationState = state
-		}
+		// Overrides validIdea's approved default; "" lets Create decide.
+		idea.ModerationState = state
 		if err := s.Create(idea); err != nil {
 			t.Fatalf("Create(%s): %v", title, err)
 		}
