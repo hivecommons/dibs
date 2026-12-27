@@ -110,8 +110,10 @@ type LeaderboardEntry struct {
 // wall it is registered OUTSIDE the auth middleware, so it only lists
 // ideators who already have at least one SETTLED idea (their handle is
 // public by construction via the credited GitHub issue), and it exposes
-// only aggregate numbers — never idea titles or bodies. Ordering: score
-// desc, then settled count desc, then handle asc.
+// only aggregate numbers — never idea titles or bodies. Suppressed
+// (non-approved) ideas do not count toward scores, settled counts, or the
+// eligibility gate. Ordering: score desc, then settled count desc, then
+// handle asc.
 func (a *API) HandleLeaderboard(w http.ResponseWriter, r *http.Request) {
 	all, err := a.Store.ListAll()
 	if err != nil {
@@ -123,6 +125,9 @@ func (a *API) HandleLeaderboard(w http.ResponseWriter, r *http.Request) {
 	handle := map[string]string{}
 	settledAuthors := map[string]bool{}
 	for _, idea := range all {
+		if !idea.ModerationApproved() {
+			continue // quarantined ideas leave the public aggregates
+		}
 		key := strings.ToLower(idea.Author)
 		byAuthor[key] = append(byAuthor[key], idea)
 		display[key] = idea.AuthorDisplay

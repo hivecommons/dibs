@@ -21,11 +21,12 @@ import (
 
 // Kind values.
 const (
-	KindMatch    = "match"    // new match found
-	KindOffer    = "offer"    // offer received (repo owner)
-	KindAccepted = "accepted" // offer accepted (ideator)
-	KindDeclined = "declined" // offer declined (ideator)
-	KindIssue    = "issue"    // settled: issue opened (ideator)
+	KindMatch      = "match"      // new match found
+	KindOffer      = "offer"      // offer received (repo owner)
+	KindAccepted   = "accepted"   // offer accepted (ideator)
+	KindDeclined   = "declined"   // offer declined (ideator)
+	KindIssue      = "issue"      // settled: issue opened (ideator)
+	KindModeration = "moderation" // moderation decision on the ideator's idea
 )
 
 // MaxPerUser caps each user's retained notifications (oldest dropped).

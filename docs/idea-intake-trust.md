@@ -1,7 +1,9 @@
 # Trust and abuse controls for idea intake
 
-Status: proposed design, not implemented. Tracks [issue #264](https://github.com/hivecommons/dibs/issues/264).
-Implementation should follow in separate issues; this note does not change API behavior.
+Status: the moderation-states section is IMPLEMENTED ([#790](https://github.com/hivecommons/dibs/issues/790));
+rate limits and the quality hint remain proposed design tracking
+[issue #264](https://github.com/hivecommons/dibs/issues/264).
+This note does not change API behavior.
 
 ## Goals and boundaries
 
@@ -49,6 +51,17 @@ request admin reconsideration; keep reporter identity and internal notes private
 Private content remains excluded from every listing except the author's own and
 existing authorized admin review. An approved explicit private offer is still
 visible only to its intended repository owner, never a public listing.
+
+**Implementation notes (#790, option A):** the moderation state lives in
+`store.Idea.ModerationState` with review events in `Reviews`; decisions move
+through `POST /api/admin/ideas/{id}/moderate` (admin-only, revision-bound —
+HTTP 409 on a stale decision) and the admin review queue is
+`GET /api/admin/ideas?moderation=pending`. Per the option-A decision, records
+written before moderation existed read as `approved` rather than `pending`:
+existing ideas are not withdrawn from anything users can see today, while
+every newly created or materially edited idea awaits review. The author's
+route to reconsideration is revision: editing a rejected or flagged idea
+returns it to `pending` for a fresh review.
 
 Enforce eligibility server-side on all readers and writers, including direct
 reads, public discovery, credit/leaderboard/news aggregates, matching, offers,
@@ -111,8 +124,12 @@ an additional third-party scoring service or publish per-author quality scores.
 Open separate implementation issues for (1) persisted moderation/revision audit
 and admin/author UX, (2) eligibility checks across API, MCP, and derived feeds,
 (3) persistent rate limiting and retry UX, and (4) the quality hint/template.
-Before enforcing moderation, migrate existing ideas to `pending` and arrange an
-admin review queue; do not silently grandfather content as trusted. Roll out
+~~Before enforcing moderation, migrate existing ideas to `pending` and arrange an
+admin review queue; do not silently grandfather content as trusted.~~ Items (1)
+and (2) shipped in [#790](https://github.com/hivecommons/dibs/issues/790) under
+its option-A decision: existing ideas migrate to `approved` (not `pending`) so
+nothing visible today is withdrawn, and the admin review queue is
+`GET /api/admin/ideas?moderation=pending`. Roll out
 with queue capacity and author-facing notice, not an unexplained disappearance.
 
 Each implementation should include tests for unauthorized/stale review decisions,

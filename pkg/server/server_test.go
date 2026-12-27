@@ -20,6 +20,13 @@ import (
 // newTestServer wires the full handler with a fake hub. Sessions:
 // "alice-session"→alice, "bob-session"→bob.
 func newTestServer(t *testing.T, basePath string) http.Handler {
+	h, _ := newTestServerWithStore(t, basePath)
+	return h
+}
+
+// newTestServerWithStore is newTestServer that also hands back the store,
+// for tests that need to seed moderation state on the ideas they create.
+func newTestServerWithStore(t *testing.T, basePath string) (http.Handler, *store.Store) {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.New(dir)
@@ -44,7 +51,7 @@ func newTestServer(t *testing.T, basePath string) http.Handler {
 		}},
 		Deps:    deps.Deps{Store: st, Registry: reg},
 		Version: "test-hash",
-	})
+	}), st
 }
 
 func doJSON(t *testing.T, h http.Handler, method, path, session string, body any) *httptest.ResponseRecorder {
@@ -219,7 +226,7 @@ func TestReadyz(t *testing.T) {
 }
 
 func TestPrivateIdeaInvariant(t *testing.T) {
-	h := newTestServer(t, "/ideas")
+	h, st := newTestServerWithStore(t, "/ideas")
 
 	rec := doJSON(t, h, "POST", "/ideas/api/ideas", "alice-session",
 		map[string]string{"title": "Secret plan", "body": "shh", "visibility": "private", "status": "offered"})
@@ -232,6 +239,13 @@ func TestPrivateIdeaInvariant(t *testing.T) {
 		map[string]string{"title": "Open plan", "body": "hi", "visibility": "public"})
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create public: %d", rec.Code)
+	}
+	pub := decode[store.Idea](t, rec)
+	// The public idea must be moderation-approved to appear in another
+	// user's listing; the private one is never approved and stays
+	// unpublished either way.
+	if _, err := st.Moderate(pub.ID, store.ModerationApproved, "root", "", pub.ContentRev); err != nil {
+		t.Fatalf("approve public: %v", err)
 	}
 
 	// Bob's public listing: only the public idea.
@@ -279,10 +293,13 @@ func TestPrivateIdeaInvariant(t *testing.T) {
 // TestPublicIdeaAuthorScoping: public ideas are readable by others but only
 // writable by the author (403, not 404 — existence is public).
 func TestPublicIdeaAuthorScoping(t *testing.T) {
-	h := newTestServer(t, "/ideas")
+	h, st := newTestServerWithStore(t, "/ideas")
 	rec := doJSON(t, h, "POST", "/ideas/api/ideas", "alice-session",
 		map[string]string{"title": "Open", "body": "b", "visibility": "public"})
 	idea := decode[store.Idea](t, rec)
+	if _, err := st.Moderate(idea.ID, store.ModerationApproved, "root", "", idea.ContentRev); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
 
 	if rec := doJSON(t, h, "GET", "/ideas/api/ideas/"+idea.ID, "bob-session", nil); rec.Code != http.StatusOK {
 		t.Fatalf("bob reading public idea: %d", rec.Code)

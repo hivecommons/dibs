@@ -28,6 +28,8 @@ recorded, **not** that the idea was implemented or its issue closed.
 | `POST /api/repos/{org}/{repo}/decide` | Session + repo owner | Experimental | Accept, decline, or pass |
 | `POST /api/ideas/{id}/launch` | Session + author | Experimental | Prepare the GitHub issue form |
 | `POST /api/ideas/{id}/confirm-issue` | Session + author | Experimental | Record the filed issue URL |
+| `GET /api/admin/ideas?moderation=<state>` | Admin (`DIBS_ADMINS`) | Experimental | Moderation review queue |
+| `POST /api/admin/ideas/{id}/moderate` | Admin (`DIBS_ADMINS`) | Experimental | Approve, flag, reject, or reopen an idea |
 
 Prepend the configured `DIBS_BASE_PATH` to **every** route (for example,
 `/dibs/api/credits` when the prefix is `/dibs`). An unset prefix means `/api/...`.
@@ -49,7 +51,8 @@ API errors have shape `{"error":"message"}`. Relevant statuses are:
 | 400 | Invalid JSON/input, invalid URL, or disallowed lifecycle operation |
 | 401 | Missing/invalid session on a protected route |
 | 403 | Not the author/repo owner, or CSRF rejection |
-| 404 | Missing idea/repo, or a private idea hidden from this caller |
+| 404 | Missing idea/repo, or a private or moderation-suppressed idea hidden from this caller |
+| 409 | Stale moderation decision: the idea was edited after the review started |
 | 413 | Request body exceeds the input limit (128 KiB) |
 | 500 | Store/internal failure |
 | 502 | Hub authentication backend unavailable |
@@ -81,8 +84,9 @@ Example:
 {"credits":[{"author":"octocat","authorDisplay":"Octocat","title":"Improve onboarding","symbol":"$ONBOARD","repoID":"example/project","issueURL":"https://github.com/example/project/issues/42","settledAt":"2026-10-01T12:00:00Z"}]}
 ```
 
-An idea is eligible exactly when its stored `status` is `settled`, regardless of
-`visibility`. Entries are newest `updatedAt` first; ties have no defined order.
+An idea is eligible exactly when its stored `status` is `settled` and its
+`moderationState` is `approved`, regardless of `visibility`. Entries are newest
+`updatedAt` first; ties have no defined order.
 `settledAt` is the idea's settlement time, stamped once when it settles; ideas
 settled before that field existed fall back to their last update time. A
 settled idea's title and body can no longer be edited. There is no idea ID in
@@ -122,7 +126,9 @@ detail route returns an `Idea` directly, not an envelope. Detail reads require
 a session even for public ideas. A private idea is readable only by its author
 or an owner of a repository that holds a standing (pending or accepted) offer
 for it; a declined offer no longer grants access, and everyone else gets 404.
-Writes below remain author-only even when a repo owner can read.
+A moderation-suppressed idea (see below) is readable only by its author and
+admins and is presented to everyone else as 404. Writes below remain
+author-only even when a repo owner can read.
 
 The settlement-relevant projection of `Idea` is:
 
@@ -132,14 +138,58 @@ The settlement-relevant projection of `Idea` is:
   title: string, body: string, visibility: "public" | "private",
   status: "draft" | "offered" | "accepted" | "declined" |
           "issue_launched" | "settled",
+  moderationState: "pending" | "approved" | "flagged" | "rejected",
   createdAt: timestamp, updatedAt: timestamp, settledAt?: timestamp,
-  targetRepo?: string, issueURL?: string, offers?: Offer[]
+  targetRepo?: string, issueURL?: string, offers?: Offer[],
+  reviews?: ReviewEvent[]
 }
 Offer = {
   repoID: string, status: "pending" | "accepted" | "declined",
   createdAt: timestamp, decidedAt?: timestamp, external?: boolean
 }
+ReviewEvent = {
+  actor: string, at: timestamp, from: string, to: string,
+  reason?: string, contentRev: integer
+}
 ```
+
+`reviews` (the moderation audit trail, newest last) is included only in the
+author's own reads; admins read it through the admin listing. Ideas created
+before moderation existed report `moderationState: "approved"`.
+
+## Moderation
+
+Every idea carries a `moderationState` separate from its lifecycle `status`;
+moderation approval is never implied by lifecycle `accepted`. New ideas —
+private ones included — start `pending`. Only admins listed in `DIBS_ADMINS`
+move the state, through:
+
+```text
+POST /api/admin/ideas/{id}/moderate
+Request:  { "to": "approved" | "flagged" | "rejected" | "pending",
+            "reason"?: string, "contentRev": integer }
+Response: the updated Idea
+```
+
+`contentRev` must be the revision the decision reviews (the value the admin
+listing reports). An author edit of title, body, or tags bumps `contentRev`
+and returns the idea to `pending`; a decision naming the older revision fails
+with 409 and must be re-issued against the fresh revision. Re-requesting the
+state the idea already has is an idempotent success that records no event.
+Admin moves: `pending → approved | flagged | rejected`,
+`approved → flagged`, `flagged → approved | rejected`,
+`rejected → pending` (appeal reopen). Illegal moves return 400.
+
+While an idea is not `approved`, it is hidden from everyone but its author
+and admins: no public discovery, repo feeds, offers, matching, acceptance,
+launch, or settlement, and no credit-wall, leaderboard, market, or repo-index
+contribution. Suppressed reads return the same 404 as an inaccessible private
+idea. Already-filed GitHub issues and settlement history are never revoked —
+reapproval restores eligibility, not past notifications. The author's route
+to reconsideration is revision: editing a flagged or rejected idea returns it
+to `pending` for a fresh review. The admin review queue is
+`GET /api/admin/ideas?moderation=pending` (also `approved`, `flagged`,
+`rejected`; omit the parameter for everything).
 
 This is a projection, not the entire idea schema: responses also include
 matching and display data. The full JSON model is in
@@ -157,7 +207,9 @@ matching and display data. The full JSON model is in
 Launch requires a nonempty `targetRepo`. An `offered` idea may launch only if
 that target is outside the current registry. `accepted` and `issue_launched`
 may launch; confirmation requires `accepted` or `issue_launched`. Neither
-acceptance nor launch alone qualifies an idea for the public wall.
+acceptance nor launch alone qualifies an idea for the public wall. Offer,
+launch, and confirm-issue all return 400 while the idea's `moderationState`
+is not `approved`.
 
 ## Settlement writes
 
@@ -275,7 +327,9 @@ LeaderboardEntry = {
 Only authors with at least one settled idea are listed. Rank is one-based;
 ordering is score descending, then settled count descending, then author
 ascending. Scores and badges derive from **all** that author's ideas, not just
-settled/public ones. This exposes aggregates, never private titles or bodies.
+settled/public ones — but never from moderation-suppressed ideas, which leave
+the leaderboard (and the counts) until reapproved. This exposes aggregates,
+never private titles or bodies.
 It does not expose `nextLevel`, `toNext`, or `pct`.
 
 Current reward rules (experimental, not financial entitlements):
@@ -298,6 +352,10 @@ thresholds. Rules and derivation are implemented in [`pkg/game`](../pkg/game/gam
 - Settlement writes: [`pkg/api/settlement.go`](../pkg/api/settlement.go),
   [`pkg/api/offers.go`](../pkg/api/offers.go),
   [`pkg/server/settlement_test.go`](../pkg/server/settlement_test.go).
+- Moderation: [`pkg/store/store.go`](../pkg/store/store.go),
+  [`pkg/api/moderation_test.go`](../pkg/api/moderation_test.go),
+  [`pkg/store/moderation_test.go`](../pkg/store/moderation_test.go),
+  [`docs/idea-intake-trust.md`](idea-intake-trust.md).
 - Access and prefix routing: [`pkg/api/api.go`](../pkg/api/api.go),
   [`pkg/server/server.go`](../pkg/server/server.go).
 - Reward derivation: [`pkg/game/game_test.go`](../pkg/game/game_test.go),

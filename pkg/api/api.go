@@ -18,6 +18,7 @@ import (
 	"github.com/hivecommons/dibs/pkg/auth"
 	"github.com/hivecommons/dibs/pkg/intake"
 	"github.com/hivecommons/dibs/pkg/match"
+	"github.com/hivecommons/dibs/pkg/notify"
 	"github.com/hivecommons/dibs/pkg/registry"
 	"github.com/hivecommons/dibs/pkg/store"
 )
@@ -64,6 +65,7 @@ func (a *API) Register(mux *http.ServeMux, basePath string) {
 	mux.HandleFunc("GET "+basePath+"/api/me", a.handleMe)
 	mux.HandleFunc("GET "+basePath+"/api/me/stats", a.handleMyStats)
 	mux.HandleFunc("GET "+basePath+"/api/admin/ideas", a.handleAdminIdeas)
+	mux.HandleFunc("POST "+basePath+"/api/admin/ideas/{id}/moderate", a.handleAdminModerate)
 	mux.HandleFunc("POST "+basePath+"/api/admin/ideas/{id}/rematch", a.handleAdminRematch)
 	mux.HandleFunc("GET "+basePath+"/api/admin/ideas/{id}/rematch", a.handleAdminRematchStatus)
 	mux.HandleFunc("GET "+basePath+"/api/intake/config", intake.HandleConfig)
@@ -150,19 +152,22 @@ type adminMatchSummary struct {
 }
 
 type adminIdea struct {
-	ID             string            `json:"id"`
-	Author         string            `json:"author"`
-	AuthorDisplay  string            `json:"authorDisplay,omitempty"`
-	AuthorAvatar   string            `json:"authorAvatar,omitempty"`
-	AuthorProvider string            `json:"authorProvider,omitempty"`
-	Title          string            `json:"title"`
-	TLDR           string            `json:"tldr,omitempty"`
-	Symbol         string            `json:"symbol,omitempty"`
-	Visibility     string            `json:"visibility"`
-	Status         string            `json:"status"`
-	CreatedAt      time.Time         `json:"createdAt"`
-	UpdatedAt      time.Time         `json:"updatedAt"`
-	Matches        adminMatchSummary `json:"matches"`
+	ID              string              `json:"id"`
+	Author          string              `json:"author"`
+	AuthorDisplay   string              `json:"authorDisplay,omitempty"`
+	AuthorAvatar    string              `json:"authorAvatar,omitempty"`
+	AuthorProvider  string              `json:"authorProvider,omitempty"`
+	Title           string              `json:"title"`
+	TLDR            string              `json:"tldr,omitempty"`
+	Symbol          string              `json:"symbol,omitempty"`
+	Visibility      string              `json:"visibility"`
+	Status          string              `json:"status"`
+	ModerationState string              `json:"moderationState"`
+	ContentRev      int64               `json:"contentRev"`
+	Reviews         []store.ReviewEvent `json:"reviews,omitempty"`
+	CreatedAt       time.Time           `json:"createdAt"`
+	UpdatedAt       time.Time           `json:"updatedAt"`
+	Matches         adminMatchSummary   `json:"matches"`
 }
 
 type adminRematchJob struct {
@@ -239,8 +244,19 @@ func (a *API) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 	return true
 }
 
+// handleAdminIdeas lists every idea for the admin review surface. An
+// optional ?moderation=<state> filter narrows it to one review queue
+// (e.g. pending). Unlike every other listing, it includes suppressed
+// ideas with their moderation state, content revision, and review trail.
 func (a *API) handleAdminIdeas(w http.ResponseWriter, r *http.Request) {
 	if !a.requireAdmin(w, r) {
+		return
+	}
+	want := r.URL.Query().Get("moderation")
+	switch want {
+	case "", store.ModerationPending, store.ModerationApproved, store.ModerationFlagged, store.ModerationRejected:
+	default:
+		writeError(w, http.StatusBadRequest, `moderation must be "pending", "approved", "flagged", or "rejected"`)
 		return
 	}
 	ideas, err := a.Store.ListAll()
@@ -250,23 +266,113 @@ func (a *API) handleAdminIdeas(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]adminIdea, 0, len(ideas))
 	for _, idea := range ideas {
+		if want != "" && idea.ModerationState != want {
+			continue
+		}
 		out = append(out, adminIdea{
-			ID:             idea.ID,
-			Author:         idea.Author,
-			AuthorDisplay:  idea.AuthorDisplay,
-			AuthorAvatar:   idea.AuthorAvatar,
-			AuthorProvider: firstNonEmpty(idea.AuthorProvider, store.AuthorProvider(idea.Author)),
-			Title:          idea.Title,
-			TLDR:           idea.TLDR,
-			Symbol:         idea.Symbol,
-			Visibility:     idea.Visibility,
-			Status:         idea.Status,
-			CreatedAt:      idea.CreatedAt,
-			UpdatedAt:      idea.UpdatedAt,
-			Matches:        summarizeMatches(match.CapMatches(idea.Matches), idea.CNCFMatches),
+			ID:              idea.ID,
+			Author:          idea.Author,
+			AuthorDisplay:   idea.AuthorDisplay,
+			AuthorAvatar:    idea.AuthorAvatar,
+			AuthorProvider:  firstNonEmpty(idea.AuthorProvider, store.AuthorProvider(idea.Author)),
+			Title:           idea.Title,
+			TLDR:            idea.TLDR,
+			Symbol:          idea.Symbol,
+			Visibility:      idea.Visibility,
+			Status:          idea.Status,
+			ModerationState: idea.ModerationState,
+			ContentRev:      idea.ContentRev,
+			Reviews:         idea.Reviews,
+			CreatedAt:       idea.CreatedAt,
+			UpdatedAt:       idea.UpdatedAt,
+			Matches:         summarizeMatches(match.CapMatches(idea.Matches), idea.CNCFMatches),
 		})
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// moderateInput is an admin moderation decision. ContentRev names the
+// content revision the decision reviews — the value the admin listing
+// reported. A decision naming an older revision is stale: the author edited
+// the content since, and the edit already returned the idea to pending.
+type moderateInput struct {
+	To         string `json:"to"`
+	Reason     string `json:"reason"`
+	ContentRev int64  `json:"contentRev"`
+}
+
+// handleAdminModerate applies an admin moderation decision (approve, flag,
+// reject, or reopen a rejection to pending). Only admins reach it; the
+// moderation state machine and the revision bound live in the store.
+func (a *API) handleAdminModerate(w http.ResponseWriter, r *http.Request) {
+	if !a.requireAdmin(w, r) {
+		return
+	}
+	var in moderateInput
+	if !decodeInput(w, r, &in) {
+		return
+	}
+	switch in.To {
+	case store.ModerationPending, store.ModerationApproved, store.ModerationFlagged, store.ModerationRejected:
+	default:
+		writeError(w, http.StatusBadRequest, `to must be "pending", "approved", "flagged", or "rejected"`)
+		return
+	}
+	prev, err := a.Store.Get(r.PathValue("id"))
+	if err != nil {
+		writeStoreError(w, r, err)
+		return
+	}
+	updated, err := a.Store.Moderate(r.PathValue("id"), in.To, identity(r).Username, strings.TrimSpace(in.Reason), in.ContentRev)
+	if err != nil {
+		writeModerateError(w, r, err)
+		return
+	}
+	// Tell the author what happened to their idea — the reason included,
+	// so a rejection is actionable (revise to request re-review). Only a
+	// decision that appended a review event notifies; an idempotent
+	// re-request of the state the idea already has stays silent.
+	if len(updated.Reviews) > len(prev.Reviews) {
+		if msg := moderationNotice(updated, in.To); msg != "" {
+			a.notifyAdd(updated.Author, notify.KindModeration, msg, updated.ID, "")
+		}
+	}
+	writeJSON(w, http.StatusOK, updated)
+}
+
+// writeModerateError maps store.Moderate failures to responses: a stale
+// decision is a conflict the admin can re-issue against the fresh revision,
+// not a bad request.
+func writeModerateError(w http.ResponseWriter, r *http.Request, err error) {
+	if errors.Is(err, store.ErrStaleReview) {
+		writeError(w, http.StatusConflict, "stale review: the idea was edited since this decision started")
+		return
+	}
+	writeStoreError(w, r, err)
+}
+
+// moderationNotice is the author-facing message for a moderation decision;
+// empty when nothing changed (idempotent re-request).
+func moderationNotice(idea *store.Idea, to string) string {
+	if len(idea.Reviews) == 0 {
+		return ""
+	}
+	last := idea.Reviews[len(idea.Reviews)-1]
+	if last.To != to {
+		return "" // no-op request; the state did not move
+	}
+	switch to {
+	case store.ModerationApproved:
+		return "“" + idea.Title + "” was approved — it is now listed and can be offered to repos."
+	case store.ModerationPending:
+		return "“" + idea.Title + "” was reopened for review."
+	default:
+		msg := "“" + idea.Title + "” was " + to + " by moderation"
+		if last.Reason != "" {
+			msg += ": " + last.Reason
+		}
+		return msg + ". You can revise it to request a new review, or delete it."
+	}
 }
 
 func (a *API) handleAdminRematch(w http.ResponseWriter, r *http.Request) {
@@ -532,11 +638,13 @@ func (a *API) handleCreateIdea(w http.ResponseWriter, r *http.Request) {
 }
 
 // loadAuthorized fetches an idea and enforces read access: the author
-// always; anyone authenticated if the idea is public; and — new in Wave 2 —
-// the owner of a repo the idea has been OFFERED to (the ideator's explicit
-// reveal). Write access (mustOwn) is author-only. A private idea is
-// presented to everyone else as 404, not 403, so its very existence doesn't
-// leak.
+// always; an admin for review (reads only — writes stay author-only);
+// anyone authenticated if the idea is public AND moderation-approved; and —
+// new in Wave 2 — the owner of a repo the idea has been OFFERED to (the
+// ideator's explicit reveal). A SUPPRESSED idea (pending, flagged, or
+// rejected moderation) is presented to everyone but its author and admins
+// as 404, exactly like an inaccessible private idea, so its existence
+// doesn't leak. Write access (mustOwn) is author-only.
 func (a *API) loadAuthorized(w http.ResponseWriter, r *http.Request, mustOwn bool) *store.Idea {
 	id := identity(r)
 	idea, err := a.Store.Get(r.PathValue("id"))
@@ -546,6 +654,13 @@ func (a *API) loadAuthorized(w http.ResponseWriter, r *http.Request, mustOwn boo
 	}
 	if strings.EqualFold(idea.Author, id.Username) {
 		return idea
+	}
+	if !mustOwn && auth.IsAdmin(id.Username) {
+		return idea
+	}
+	if !idea.ModerationApproved() {
+		writeError(w, http.StatusNotFound, "idea not found")
+		return nil
 	}
 	if !mustOwn && idea.Visibility == store.VisibilityPublic {
 		return idea
@@ -559,6 +674,19 @@ func (a *API) loadAuthorized(w http.ResponseWriter, r *http.Request, mustOwn boo
 		writeError(w, http.StatusForbidden, "not the author")
 	}
 	return nil
+}
+
+// moderationBlockMsg explains why a moderation-suppressed idea cannot take
+// a downstream action (offer, launch, confirm, matching); empty when the
+// idea is approved.
+func moderationBlockMsg(idea *store.Idea) string {
+	switch idea.ModerationState {
+	case store.ModerationPending, store.ModerationFlagged:
+		return "idea is awaiting moderation review"
+	case store.ModerationRejected:
+		return "idea was rejected by moderation — revise it to request a new review"
+	}
+	return ""
 }
 
 // offeredToCallerRepo reports whether the idea carries a standing (pending
@@ -584,8 +712,9 @@ func (a *API) handleGetIdea(w http.ResponseWriter, r *http.Request) {
 }
 
 // publicIdeaView scopes an idea to a viewer who may not be its author: the
-// author-only match state is dropped and pending offers are kept only for
-// repos the viewer owns.
+// author-only match state is dropped, pending offers are kept only for
+// repos the viewer owns, and the moderation review trail is kept only for
+// the author (admins read it through the admin listing).
 func (a *API) publicIdeaView(idea *store.Idea, viewer string) *store.Idea {
 	cp := ideaForViewer(idea, viewer)
 	if strings.EqualFold(cp.Author, viewer) {
@@ -594,6 +723,7 @@ func (a *API) publicIdeaView(idea *store.Idea, viewer string) *store.Idea {
 	cp.Matches = nil
 	cp.CNCFMatches = nil
 	cp.PassedRepos = nil
+	cp.Reviews = nil
 	cp.Offers = cp.OffersVisibleTo(a.ownedBy(viewer))
 	return cp
 }

@@ -36,7 +36,7 @@ func TestCanTransition(t *testing.T) {
 
 func newIdea(t *testing.T, s *Store, visibility string) *Idea {
 	t.Helper()
-	idea := &Idea{Author: "alice", AuthorDisplay: "Alice", Title: "Title", Body: "Body text here", Visibility: visibility}
+	idea := &Idea{Author: "alice", AuthorDisplay: "Alice", Title: "Title", Body: "Body text here", Visibility: visibility, ModerationState: ModerationApproved}
 	if err := s.Create(idea); err != nil {
 		t.Fatalf("Create: %v", err)
 	}

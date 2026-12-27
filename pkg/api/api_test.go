@@ -74,10 +74,15 @@ func decodeBody[T any](t *testing.T, rec *httptest.ResponseRecorder) T {
 	return v
 }
 
+// mustCreate seeds an APPROVED idea: these fixtures model ideas that are
+// already live on the exchange, so every downstream flow (listing, offer,
+// accept, settle) is open to them. Moderation-gated flows have their own
+// fixtures in moderation_test.go.
 func mustCreate(t *testing.T, a *API, author, title, visibility, status string) *store.Idea {
 	t.Helper()
 	idea := &store.Idea{Author: author, AuthorDisplay: author, Title: title,
-		Body: "body of " + title, Visibility: visibility, Status: status}
+		Body: "body of " + title, Visibility: visibility, Status: status,
+		ModerationState: store.ModerationApproved}
 	if err := a.Store.Create(idea); err != nil {
 		t.Fatalf("Create(%s): %v", title, err)
 	}

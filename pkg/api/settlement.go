@@ -82,10 +82,15 @@ type launchInput struct {
 // handleLaunch builds the prefilled GitHub new-issue URL for an ACCEPTED
 // idea's target repo and records that the ideator launched it
 // (accepted → issue_launched). Idempotent from issue_launched: re-launching
-// just rebuilds the URL.
+// just rebuilds the URL. A suppressed idea cannot launch: quarantine blocks
+// new downstream work.
 func (a *API) handleLaunch(w http.ResponseWriter, r *http.Request) {
 	idea := a.loadAuthorized(w, r, true)
 	if idea == nil {
+		return
+	}
+	if msg := moderationBlockMsg(idea); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	var in launchInput
@@ -144,10 +149,16 @@ type confirmInput struct {
 
 // handleConfirmIssue is the ideator's "I filed it — here's the link": the
 // pasted URL must be a real github.com/{org}/{repo}/issues/N URL on the
-// accepting repo. It completes settlement and feeds the credit wall.
+// accepting repo. It completes settlement and feeds the credit wall. A
+// suppressed idea cannot settle — an already-filed GitHub issue is never
+// revoked, but a quarantined idea stops new downstream work.
 func (a *API) handleConfirmIssue(w http.ResponseWriter, r *http.Request) {
 	idea := a.loadAuthorized(w, r, true)
 	if idea == nil {
+		return
+	}
+	if msg := moderationBlockMsg(idea); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	var in confirmInput

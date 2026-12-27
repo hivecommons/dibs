@@ -196,7 +196,8 @@ type MarketStats struct {
 }
 
 // HandleStats serves the market stats strip (public — aggregate counts
-// only, never idea content).
+// only, never idea content). Suppressed ideas do not count: the public
+// numbers describe cleared content.
 func (a *API) HandleStats(w http.ResponseWriter, r *http.Request) {
 	all, err := a.Store.ListAll()
 	if err != nil {
@@ -206,6 +207,9 @@ func (a *API) HandleStats(w http.ResponseWriter, r *http.Request) {
 	var st MarketStats
 	settledAuthors := map[string]bool{}
 	for _, idea := range all {
+		if !idea.ModerationApproved() {
+			continue
+		}
 		st.Listed++
 		switch idea.Status {
 		case store.StatusAccepted, store.StatusIssueLaunched:

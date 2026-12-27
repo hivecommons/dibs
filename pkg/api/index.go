@@ -110,11 +110,16 @@ func repoSymbols(repos []registry.RepoProfile) map[string]string {
 
 // repoEvents collects live Dibs-native idea filings from the store.
 // Aggregate-only: nothing about any idea's content or visibility leaves
-// this function — just timestamps and weights.
+// this function — just timestamps and weights. Quarantined (non-approved)
+// settled ideas contribute nothing: the public index describes cleared
+// content.
 func repoEvents(ideas []*store.Idea, repoID string, coveredIdeas *ideaCoverage) []repoEvent {
 	coveredIdeas = coveredIdeas.clone()
 	var evs []repoEvent
 	for _, idea := range ideas {
+		if !idea.ModerationApproved() {
+			continue
+		}
 		if strings.EqualFold(idea.TargetRepo, repoID) && idea.Status == store.StatusSettled {
 			settledAt := idea.SettledTime()
 			date := settledAt.UTC().Format("2006-01-02")

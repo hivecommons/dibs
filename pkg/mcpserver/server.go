@@ -159,9 +159,9 @@ where the connector UI allows one.</p>
 <h2>Tools</h2>
 <table>
 <tr><th>Tool</th><th>Auth</th><th>Purpose</th></tr>
-<tr><td><code>submit_idea</code></td><td>required</td><td>List an idea under your name</td></tr>
+<tr><td><code>submit_idea</code></td><td>required</td><td>List an idea under your name (starts pending review)</td></tr>
 <tr><td><code>list_my_ideas</code></td><td>required</td><td>Your ideas and their status</td></tr>
-<tr><td><code>get_idea</code></td><td>public: none</td><td>Idea detail and settlement state</td></tr>
+<tr><td><code>get_idea</code></td><td>public: none</td><td>Idea detail and settlement state (unreviewed ideas: author/admin only)</td></tr>
 <tr><td><code>list_repos</code></td><td>none</td><td>Registered repo venues</td></tr>
 </table>
 <h2>Prompts</h2>
@@ -184,23 +184,27 @@ type submitIdeaInput struct {
 }
 
 type submitIdeaOutput struct {
-	ID     string   `json:"id"`
-	URL    string   `json:"url"`
-	Status string   `json:"status"`
-	Tags   []string `json:"tags,omitempty"`
+	ID     string `json:"id"`
+	URL    string `json:"url"`
+	Status string `json:"status"`
+	// ModerationState is the idea's review state: a fresh submission is
+	// "pending" until an admin approves it.
+	ModerationState string   `json:"moderationState"`
+	Tags            []string `json:"tags,omitempty"`
 }
 
 type listMyIdeasInput struct{}
 
 type ideaSummary struct {
-	ID         string    `json:"id"`
-	Title      string    `json:"title"`
-	Status     string    `json:"status"`
-	Phase      string    `json:"phase"`
-	Visibility string    `json:"visibility"`
-	Tags       []string  `json:"tags,omitempty"`
-	UpdatedAt  time.Time `json:"updatedAt"`
-	URL        string    `json:"url"`
+	ID              string    `json:"id"`
+	Title           string    `json:"title"`
+	Status          string    `json:"status"`
+	Phase           string    `json:"phase"`
+	Visibility      string    `json:"visibility"`
+	ModerationState string    `json:"moderationState"`
+	Tags            []string  `json:"tags,omitempty"`
+	UpdatedAt       time.Time `json:"updatedAt"`
+	URL             string    `json:"url"`
 }
 
 type listMyIdeasOutput struct {
@@ -212,19 +216,20 @@ type getIdeaInput struct {
 }
 
 type getIdeaOutput struct {
-	ID          string        `json:"id"`
-	Title       string        `json:"title"`
-	Description string        `json:"description"`
-	Author      string        `json:"author"`
-	Visibility  string        `json:"visibility"`
-	Status      string        `json:"status"`
-	Phase       string        `json:"phase"`
-	Tags        []string      `json:"tags,omitempty"`
-	Matches     []store.Match `json:"matches"`
-	Offers      []store.Offer `json:"offers,omitempty"`
-	TargetRepo  string        `json:"targetRepo,omitempty"`
-	IssueURL    string        `json:"issueURL,omitempty"`
-	URL         string        `json:"url"`
+	ID              string        `json:"id"`
+	Title           string        `json:"title"`
+	Description     string        `json:"description"`
+	Author          string        `json:"author"`
+	Visibility      string        `json:"visibility"`
+	Status          string        `json:"status"`
+	Phase           string        `json:"phase"`
+	ModerationState string        `json:"moderationState"`
+	Tags            []string      `json:"tags,omitempty"`
+	Matches         []store.Match `json:"matches"`
+	Offers          []store.Offer `json:"offers,omitempty"`
+	TargetRepo      string        `json:"targetRepo,omitempty"`
+	IssueURL        string        `json:"issueURL,omitempty"`
+	URL             string        `json:"url"`
 }
 
 type listReposInput struct{}
@@ -237,17 +242,17 @@ func registerTools(server *mcpsdk.Server, t *tools) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "submit_idea",
 		Title:       "Submit idea",
-		Description: "Create a Dibs idea owned by the authenticated caller. Requires Authorization: Bearer <token>.",
+		Description: "Create a Dibs idea owned by the authenticated caller. New ideas start pending moderation review: they become publicly visible and offerable once an admin approves them. Requires Authorization: Bearer <token>.",
 	}, t.submitIdea)
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_my_ideas",
 		Title:       "List my ideas",
-		Description: "List the authenticated caller's Dibs ideas with lifecycle phase/status.",
+		Description: "List the authenticated caller's Dibs ideas with lifecycle phase/status and moderation state.",
 	}, t.listMyIdeas)
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "get_idea",
 		Title:       "Get idea",
-		Description: "Fetch an idea, including match and settlement state. Public ideas are readable without authentication; private ideas are readable by their author or by the owner of a repo holding a pending or accepted offer.",
+		Description: "Fetch an idea, including match and settlement state. Public approved ideas are readable without authentication; private ideas are readable by their author or by the owner of a repo holding a pending or accepted offer; ideas awaiting or failing moderation review are readable only by their author or an admin.",
 	}, t.getIdea)
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_repos",
@@ -276,7 +281,7 @@ func (t *tools) submitIdea(ctx context.Context, req *mcpsdk.CallToolRequest, in 
 	if err := t.cfg.Store.Create(idea); err != nil {
 		return nil, submitIdeaOutput{}, err
 	}
-	return nil, submitIdeaOutput{ID: idea.ID, URL: ideaURL(req, t.cfg.BasePath, idea.ID), Status: idea.Status, Tags: idea.Tags}, nil
+	return nil, submitIdeaOutput{ID: idea.ID, URL: ideaURL(req, t.cfg.BasePath, idea.ID), Status: idea.Status, ModerationState: idea.ModerationState, Tags: idea.Tags}, nil
 }
 
 func (t *tools) listMyIdeas(ctx context.Context, req *mcpsdk.CallToolRequest, _ listMyIdeasInput) (*mcpsdk.CallToolResult, listMyIdeasOutput, error) {
@@ -294,7 +299,8 @@ func (t *tools) listMyIdeas(ctx context.Context, req *mcpsdk.CallToolRequest, _ 
 	for _, idea := range ideas {
 		out.Ideas = append(out.Ideas, ideaSummary{
 			ID: idea.ID, Title: idea.Title, Status: idea.Status, Phase: idea.Status,
-			Visibility: idea.Visibility, Tags: idea.Tags, UpdatedAt: idea.UpdatedAt,
+			Visibility: idea.Visibility, ModerationState: idea.ModerationState,
+			Tags: idea.Tags, UpdatedAt: idea.UpdatedAt,
 			URL: ideaURL(req, t.cfg.BasePath, idea.ID),
 		})
 	}
@@ -309,14 +315,22 @@ func (t *tools) getIdea(ctx context.Context, req *mcpsdk.CallToolRequest, in get
 		return nil, getIdeaOutput{}, err
 	}
 	id, authErr := t.identity(ctx, req)
-	if idea.Visibility != store.VisibilityPublic {
-		if authErr != nil || id == nil || (!strings.EqualFold(idea.Author, id.Username) && !t.offeredToViewerRepo(idea, id.Username)) {
-			return nil, getIdeaOutput{}, store.ErrNotFound
-		}
-	}
 	viewer := ""
 	if authErr == nil && id != nil {
 		viewer = id.Username
+	}
+	// A suppressed idea (pending/flagged/rejected moderation) is visible
+	// only to its author and admins — the same 404 rule as the HTTP API,
+	// and it overrides the private idea's offer-reveal: a pending idea
+	// makes no offers.
+	if !idea.ModerationApproved() &&
+		(!strings.EqualFold(idea.Author, viewer) && !auth.IsAdmin(viewer)) {
+		return nil, getIdeaOutput{}, store.ErrNotFound
+	}
+	if idea.Visibility != store.VisibilityPublic {
+		if viewer == "" || (!strings.EqualFold(idea.Author, viewer) && !t.offeredToViewerRepo(idea, viewer)) {
+			return nil, getIdeaOutput{}, store.ErrNotFound
+		}
 	}
 	matches, offers := match.CapMatches(idea.Matches), idea.Offers
 	if !strings.EqualFold(idea.Author, viewer) {
@@ -325,7 +339,8 @@ func (t *tools) getIdea(ctx context.Context, req *mcpsdk.CallToolRequest, in get
 	return nil, getIdeaOutput{
 		ID: idea.ID, Title: idea.Title, Description: idea.Body, Author: idea.Author,
 		Visibility: idea.Visibility, Status: idea.Status, Phase: idea.Status, Tags: idea.Tags,
-		Matches: matches, Offers: offers, TargetRepo: idea.TargetRepo, IssueURL: idea.IssueURL,
+		ModerationState: idea.ModerationState,
+		Matches:         matches, Offers: offers, TargetRepo: idea.TargetRepo, IssueURL: idea.IssueURL,
 		URL: ideaURL(req, t.cfg.BasePath, idea.ID),
 	}, nil
 }

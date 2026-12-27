@@ -29,6 +29,9 @@ type IdeaStore interface {
 	Mutate(id string, touch bool, fn func(*store.Idea) error) (*store.Idea, error)
 	Transition(id, to string) (*store.Idea, error)
 	Delete(id string) error
+	// Moderate applies an admin moderation decision with a revision-bound
+	// review event (see store.Store.Moderate).
+	Moderate(id, to, actor, reason string, contentRev int64) (*store.Idea, error)
 	ListByAuthor(author string) ([]*store.Idea, error)
 	ListPublic() ([]*store.Idea, error)
 	ListOfferedTo(repoIDs []string) ([]*store.Idea, error)

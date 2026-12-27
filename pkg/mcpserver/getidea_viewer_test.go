@@ -50,7 +50,7 @@ func newViewerFixture(t *testing.T) (*store.Store, *tools) {
 func TestGetIdeaScopesMatchesAndPendingOffersToViewer(t *testing.T) {
 	st, tls := newViewerFixture(t)
 
-	idea := &store.Idea{Author: "alice", AuthorDisplay: "Alice", Title: "Public", Body: "detail", Visibility: store.VisibilityPublic, Status: store.StatusOffered}
+	idea := &store.Idea{Author: "alice", AuthorDisplay: "Alice", Title: "Public", Body: "detail", Visibility: store.VisibilityPublic, Status: store.StatusOffered, ModerationState: store.ModerationApproved}
 	if err := st.Create(idea); err != nil {
 		t.Fatalf("Store.Create: %v", err)
 	}
@@ -114,7 +114,7 @@ func TestGetIdeaPrivateRevealedToStandingOfferOwner(t *testing.T) {
 func testGetIdeaPrivateRevealedToStandingOfferOwner(t *testing.T, bobStatus string) {
 	st, tls := newViewerFixture(t)
 
-	idea := &store.Idea{Author: "alice", AuthorDisplay: "Alice", Title: "Secret", Body: "detail", Visibility: store.VisibilityPrivate, Status: store.StatusOffered}
+	idea := &store.Idea{Author: "alice", AuthorDisplay: "Alice", Title: "Secret", Body: "detail", Visibility: store.VisibilityPrivate, Status: store.StatusOffered, ModerationState: store.ModerationApproved}
 	if err := st.Create(idea); err != nil {
 		t.Fatalf("Store.Create: %v", err)
 	}

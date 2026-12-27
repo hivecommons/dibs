@@ -85,7 +85,7 @@ func TestSubmitIdeaFallsBackToCookieValueBearer(t *testing.T) {
 
 func TestAuthenticatedAndReadOnlyTools(t *testing.T) {
 	tls := newTestTools(t)
-	created := &store.Idea{Author: "alice", AuthorDisplay: "Alice", Title: "Public", Body: "Public detail", Visibility: store.VisibilityPublic, Status: store.StatusOffered}
+	created := &store.Idea{Author: "alice", AuthorDisplay: "Alice", Title: "Public", Body: "Public detail", Visibility: store.VisibilityPublic, Status: store.StatusOffered, ModerationState: store.ModerationApproved}
 	if err := tls.cfg.Store.Create(created); err != nil {
 		t.Fatalf("Store.Create public: %v", err)
 	}

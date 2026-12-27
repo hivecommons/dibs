@@ -127,6 +127,8 @@ p.page-sub { color: var(--muted); margin-bottom: 20px; }
 .chip.issue_launched { color: var(--amber); border-color: var(--amber); }
 .chip.private { color: var(--amber); }
 .chip.public { color: var(--green); }
+.chip.moderation { color: var(--amber); border-color: var(--amber); }
+.chip.rejected { color: var(--red); border-color: var(--red); }
 .chip.on { color: var(--green); border-color: var(--green); }
 .chip.off { color: var(--muted); }
 /* ── badges ── */
@@ -2283,6 +2285,17 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
 
   /* ── my ideas ── */
   var statusLabels = { issue_launched: 'issue launched' };
+  var moderationLabels = { pending: 'awaiting review', flagged: 'flagged', rejected: 'rejected' };
+  // moderationReason: the latest review reason for a flagged/rejected idea,
+  // shown to its author so a rejection is actionable.
+  function moderationReason(idea) {
+    if (idea.moderationState !== 'flagged' && idea.moderationState !== 'rejected') return '';
+    var rs = idea.reviews || [];
+    for (var i = rs.length - 1; i >= 0; i--) {
+      if (rs[i].to === idea.moderationState && rs[i].reason) return rs[i].reason;
+    }
+    return '';
+  }
   // externalTarget: the idea is aimed at a non-hive repo — launchable
   // straight from "offered" (no repo owner on our side to accept).
   function externalTarget(idea) {
@@ -2302,11 +2315,15 @@ hive-contribute connect https://hive.hivecommons.dev/hive/HIVE_ID</code>
     var launchable = idea.status === 'accepted' || idea.status === 'issue_launched' || extTarget;
     var newSuggestions = mine && hasNewSuggestions(idea);
     var d = document.createElement('div'); d.className = 'card' + (newSuggestions ? ' has-new-suggestions' : '');
+    var modLabel = mine ? (moderationLabels[idea.moderationState] || '') : '';
+    var modReason = mine ? moderationReason(idea) : '';
     d.innerHTML =
       '<div class="row">' + symChip(idea.symbol) + '<h4>' + esc(idea.title) + '</h4>' +
       '<span class="chip ' + esc(idea.status) + '">' + esc(statusLabels[idea.status] || idea.status) + '</span>' +
       (mine ? '<span class="chip ' + esc(idea.visibility) + '">' + (idea.visibility === 'private' ? 'private' : 'public') + '</span>' : '') +
+      (modLabel ? '<span class="chip moderation ' + esc(idea.moderationState) + '">' + esc(modLabel) + '</span>' : '') +
       '</div>' +
+      (modReason ? '<div class="meta">Moderation: ' + esc(modReason) + '</div>' : '') +
       (newSuggestions ? '<div class="new-suggestions">new suggestions</div>' : '') +
       (idea.tldr ? '<div class="body-preview" style="font-style:italic">' + esc(idea.tldr) + '</div>' : '') +
       '<div class="body-preview">' + esc(idea.body.length > 280 ? idea.body.slice(0, 280) + '…' : idea.body) + '</div>' +

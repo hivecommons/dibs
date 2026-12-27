@@ -21,13 +21,17 @@ func newTestStore(t *testing.T) (*Store, string) {
 	return s, dir
 }
 
+// validIdea seeds a moderation-APPROVED public idea: most store tests model
+// ideas already live on the exchange. The moderation machine has its own
+// fixtures in moderation_test.go.
 func validIdea(author string) *Idea {
 	return &Idea{
-		Author:        author,
-		AuthorDisplay: author + " Display",
-		Title:         "Test idea",
-		Body:          "A body in **markdown**.",
-		Visibility:    VisibilityPublic,
+		Author:          author,
+		AuthorDisplay:   author + " Display",
+		Title:           "Test idea",
+		Body:            "A body in **markdown**.",
+		Visibility:      VisibilityPublic,
+		ModerationState: ModerationApproved,
 	}
 }
 

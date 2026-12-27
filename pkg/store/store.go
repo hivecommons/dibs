@@ -72,6 +72,68 @@ func CanTransition(from, to string) bool {
 	}
 }
 
+// Moderation state values — a SECOND state machine, orthogonal to the
+// lifecycle above, gating an idea's public exposure and downstream actions
+// (discovery, matching, offers, acceptance, launch, settlement). Moderation
+// approval is never implied by lifecycle "accepted". Admin moves:
+//
+//	pending ──▶ approved          (cleared for normal use)
+//	pending ──▶ flagged           (admin can flag pending content too)
+//	pending ──▶ rejected          (confirmed spam/abuse)
+//	approved ──▶ flagged          (quarantine for review)
+//	flagged ──▶ approved|rejected (review resolves a flag)
+//	rejected ──▶ pending          (admin reopen on appeal)
+//
+// An author content edit (title/body/tags) returns the idea to pending from
+// any state and bumps ContentRev. Only admins move between these states
+// (enforced by the API layer); authors cannot approve themselves.
+const (
+	ModerationPending  = "pending"
+	ModerationApproved = "approved"
+	ModerationFlagged  = "flagged"
+	ModerationRejected = "rejected"
+)
+
+// MaxReasonLen caps an admin moderation reason. The reason is shown to the
+// author, so it is stored with the review event.
+const MaxReasonLen = 500
+
+// CanModerate reports whether the moderation state machine allows from→to.
+func CanModerate(from, to string) bool {
+	switch from {
+	case ModerationPending:
+		return to == ModerationApproved || to == ModerationRejected || to == ModerationFlagged
+	case ModerationFlagged:
+		// Review resolves a flag.
+		return to == ModerationApproved || to == ModerationRejected
+	case ModerationRejected:
+		return to == ModerationPending // admin reopen on appeal
+	case ModerationApproved:
+		return to == ModerationFlagged
+	default:
+		return false
+	}
+}
+
+// ReviewEvent is one admin moderation decision, persisted atomically with
+// the idea it decided. ContentRev names the content revision the decision
+// reviewed; a decision naming an older revision is stale and must be redone
+// after an author edit.
+type ReviewEvent struct {
+	Actor      string    `json:"actor"`
+	At         time.Time `json:"at"`
+	From       string    `json:"from"`
+	To         string    `json:"to"`
+	Reason     string    `json:"reason,omitempty"`
+	ContentRev int64     `json:"contentRev"`
+}
+
+// ErrStaleReview is returned when a moderation decision names a content
+// revision other than the idea's current one: the author edited the content
+// after the review started, so the decision no longer describes what it
+// approved.
+var ErrStaleReview = errors.New("store: stale review decision")
+
 // Offer status values (per-repo offers hanging off an idea).
 const (
 	OfferPending  = "pending"
@@ -186,6 +248,24 @@ type Idea struct {
 	// repo index read it (via SettledTime) instead of UpdatedAt, which later
 	// edits keep bumping.
 	SettledAt time.Time `json:"settledAt,omitempty"`
+	// ModerationState gates public exposure and downstream actions (see the
+	// moderation state machine above). Empty on records written before
+	// moderation existed; reads normalize that to approved (the #790
+	// decision: existing ideas are trusted, new ones start pending).
+	ModerationState string `json:"moderationState,omitempty"`
+	// ContentRev is the idea's content revision: bumped on every author edit
+	// of title/body/tags, which also returns the idea to pending. Review
+	// decisions name the revision they reviewed.
+	ContentRev int64 `json:"contentRev,omitempty"`
+	// Reviews is the admin moderation audit trail, newest last.
+	Reviews []ReviewEvent `json:"reviews,omitempty"`
+}
+
+// ModerationApproved reports whether the idea is cleared for public
+// exposure: discovery listings, repo feeds, matching, offers, acceptance,
+// launch, settlement, and the credit wall / leaderboard aggregates.
+func (i *Idea) ModerationApproved() bool {
+	return i.ModerationState == ModerationApproved
 }
 
 // SettledTime is when the idea settled. Legacy settled records predate
@@ -349,6 +429,18 @@ func Validate(idea *Idea) error {
 	}
 	if idea.Visibility != VisibilityPublic && idea.Visibility != VisibilityPrivate {
 		return &ValidationError{`visibility must be "public" or "private"`}
+	}
+	// An empty moderation state means "carry the stored one over" (Update
+	// validates the caller's copy before reading); Create fills it first.
+	switch idea.ModerationState {
+	case "", ModerationPending, ModerationApproved, ModerationFlagged, ModerationRejected:
+	default:
+		return &ValidationError{"invalid moderation state"}
+	}
+	for _, ev := range idea.Reviews {
+		if utf8.RuneCountInString(ev.Reason) > MaxReasonLen {
+			return &ValidationError{fmt.Sprintf("review reason exceeds %d characters", MaxReasonLen)}
+		}
 	}
 	switch idea.Status {
 	case StatusDraft, StatusOffered, StatusAccepted, StatusDeclined, StatusIssueLaunched, StatusSettled:
@@ -562,10 +654,22 @@ func (s *Store) writeIndexLocked() error {
 	return nil
 }
 
-// Create validates and persists a new idea, filling ID/timestamps.
+// Create validates and persists a new idea, filling ID/timestamps. A new
+// idea — private ones included — starts PENDING moderation review: the
+// client-facing layers (HTTP ideaInput, MCP submit_idea) construct ideas
+// without a moderation field, so everything they create awaits admin
+// review; only trusted in-process callers can seed a state. Authors cannot
+// approve themselves: approval moves only through Moderate, which the API
+// layer restricts to admins.
 func (s *Store) Create(idea *Idea) error {
 	if idea.Status == "" {
 		idea.Status = StatusDraft
+	}
+	if idea.ModerationState == "" {
+		idea.ModerationState = ModerationPending
+	}
+	if idea.Reviews == nil {
+		idea.Reviews = []ReviewEvent{}
 	}
 	if err := Validate(idea); err != nil {
 		return err
@@ -612,6 +716,13 @@ func (s *Store) readLocked(id string) (*Idea, error) {
 	var idea Idea
 	if err := json.Unmarshal(raw, &idea); err != nil {
 		return nil, fmt.Errorf("store: corrupt idea %s: %w", id, err)
+	}
+	// Records written before moderation existed carry no state: they are
+	// trusted as approved (#790 option A — existing ideas are not
+	// grandfathered out of anything users can see today). New records
+	// always carry a state (Create forces pending).
+	if idea.ModerationState == "" {
+		idea.ModerationState = ModerationApproved
 	}
 	return &idea, nil
 }
@@ -663,11 +774,18 @@ func (s *Store) Update(idea *Idea) error {
 	idea.TargetRepo = existing.TargetRepo
 	idea.IssueURL = existing.IssueURL
 	idea.SettledAt = existing.SettledAt
+	// Moderation is server-managed: a whole-record write can neither
+	// approve an idea nor rewrite its review audit trail.
+	idea.ModerationState = existing.ModerationState
+	idea.Reviews = existing.Reviews
+	idea.ContentRev = existing.ContentRev
 	if idea.Status == StatusSettled && idea.SettledAt.IsZero() {
 		// Legacy settled record: pin the settle time before UpdatedAt moves.
 		idea.SettledAt = existing.UpdatedAt
 	}
-	if idea.Title != existing.Title || idea.Body != existing.Body {
+	if idea.Title != existing.Title || idea.Body != existing.Body || !equalTags(idea.Tags, existing.Tags) {
+		// A content edit is a new revision awaiting review again.
+		idea.ContentEdited()
 		idea.TLDR = ""
 		idea.Matches = []Match{}
 		idea.CNCFMatches = []CNCFMatch{}
@@ -694,6 +812,10 @@ func (s *Store) Update(idea *Idea) error {
 // An IssueURL set by fn must not already be held by another idea.
 // touch controls whether UpdatedAt is bumped (cache refreshes shouldn't
 // reorder listings). Returns a copy of the persisted idea.
+//
+// If fn changes the idea's CONTENT (title, body, or tags), the content
+// revision is bumped and the idea returns to pending moderation review —
+// an edit can never keep a stale approval.
 func (s *Store) Mutate(id string, touch bool, fn func(*Idea) error) (*Idea, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -702,6 +824,7 @@ func (s *Store) Mutate(id string, touch bool, fn func(*Idea) error) (*Idea, erro
 		return nil, err
 	}
 	prevIssueURL := idea.IssueURL
+	prevTitle, prevBody, prevTags := idea.Title, idea.Body, append([]string(nil), idea.Tags...)
 	if err := fn(idea); err != nil {
 		return nil, err
 	}
@@ -713,6 +836,9 @@ func (s *Store) Mutate(id string, touch bool, fn func(*Idea) error) (*Idea, erro
 			return nil, err
 		}
 	}
+	if idea.Title != prevTitle || idea.Body != prevBody || !equalTags(idea.Tags, prevTags) {
+		idea.ContentEdited()
+	}
 	if touch {
 		idea.UpdatedAt = time.Now().UTC()
 	}
@@ -721,6 +847,58 @@ func (s *Store) Mutate(id string, touch bool, fn func(*Idea) error) (*Idea, erro
 	}
 	cp := *idea
 	return &cp, nil
+}
+
+// Moderate applies an admin moderation decision, enforcing the moderation
+// state machine and recording a review event atomically with the idea.
+// contentRev must name the content revision the decision reviews; after an
+// author edit the stored revision has moved and the decision is rejected as
+// stale (ErrStaleReview). Re-requesting the state the idea already has is an
+// idempotent no-op that records no event. actor is the deciding admin.
+func (s *Store) Moderate(id, to, actor, reason string, contentRev int64) (*Idea, error) {
+	return s.Mutate(id, true, func(idea *Idea) error {
+		if contentRev != idea.ContentRev {
+			return ErrStaleReview
+		}
+		if utf8.RuneCountInString(reason) > MaxReasonLen {
+			return &ValidationError{Msg: fmt.Sprintf("review reason exceeds %d characters", MaxReasonLen)}
+		}
+		if idea.ModerationState == to {
+			return nil
+		}
+		if !CanModerate(idea.ModerationState, to) {
+			return &ValidationError{Msg: fmt.Sprintf("cannot move moderation %s → %s", idea.ModerationState, to)}
+		}
+		from := idea.ModerationState
+		idea.ModerationState = to
+		idea.Reviews = append(idea.Reviews, ReviewEvent{
+			Actor: actor, At: time.Now().UTC(), From: from, To: to,
+			Reason: reason, ContentRev: contentRev,
+		})
+		return nil
+	})
+}
+
+// ContentEdited records that the idea's content (title, body, or tags)
+// changed: the content revision moves and the idea returns to pending
+// moderation review from any state — approved, flagged, or rejected.
+func (i *Idea) ContentEdited() {
+	i.ContentRev++
+	i.ModerationState = ModerationPending
+}
+
+// equalTags compares two tag slices as sets-in-order: nil and empty are
+// equal, otherwise element-wise.
+func equalTags(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for k := range a {
+		if a[k] != b[k] {
+			return false
+		}
+	}
+	return true
 }
 
 // Transition moves an idea through the state machine, rejecting any move
@@ -763,29 +941,35 @@ func (s *Store) Delete(id string) error {
 	return nil
 }
 
-// ListByAuthor returns every idea (any visibility) owned by author, newest
-// first.
+// ListByAuthor returns every idea (any visibility, any moderation state)
+// owned by author, newest first. The author always sees their own ideas,
+// including suppressed ones (with their moderation state and review reason).
 func (s *Store) ListByAuthor(author string) ([]*Idea, error) {
-	return s.list(func(e indexEntry) bool { return strings.EqualFold(e.Author, author) })
+	return s.list(func(e indexEntry) bool { return strings.EqualFold(e.Author, author) }, nil)
 }
 
-// ListPublic returns every PUBLIC idea, newest first. Private ideas are
-// filtered at the index level so they can never leak into a listing —
-// this is the invariant the private-idea tests pin down.
+// ListPublic returns every PUBLIC, moderation-APPROVED idea, newest first.
+// Private ideas are filtered at the index level so they can never leak into
+// a listing, and suppressed ideas (pending/flagged/rejected) are filtered
+// after read so they never surface in discovery — this is the invariant the
+// private-idea and moderation tests pin down. The author still sees their
+// own suppressed ideas via ListByAuthor.
 func (s *Store) ListPublic() ([]*Idea, error) {
-	return s.list(func(e indexEntry) bool { return e.Visibility == VisibilityPublic })
+	return s.list(func(e indexEntry) bool { return e.Visibility == VisibilityPublic }, approvedOnly)
 }
 
 // ListOfferedTo returns every idea — INCLUDING private ones — that carries a
-// PENDING offer (while the idea is still offered) to one of repoIDs, newest first. This is the only path by
-// which a private idea reaches anyone but its author: the ideator's explicit
-// offer to that specific repo.
+// PENDING offer (while the idea is still offered) to one of repoIDs, newest
+// first. This is the only path by which a private idea reaches anyone but
+// its author: the ideator's explicit offer to that specific repo. Suppressed
+// ideas are excluded: a pending/flagged/rejected idea makes no offers — the
+// offer becomes visible to the repo owner again once the idea is approved.
 func (s *Store) ListOfferedTo(repoIDs []string) ([]*Idea, error) {
 	want := map[string]bool{}
 	for _, r := range repoIDs {
 		want[strings.ToLower(r)] = true
 	}
-	all, err := s.list(func(indexEntry) bool { return true })
+	all, err := s.list(func(indexEntry) bool { return true }, approvedOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -804,20 +988,28 @@ func (s *Store) ListOfferedTo(repoIDs []string) ([]*Idea, error) {
 	return out, nil
 }
 
-// ListAll returns every idea (any author, any visibility), newest first.
-// Callers own the responsibility of not exposing private-idea CONTENT —
-// the leaderboard, for example, derives only aggregate numbers from it.
+// approvedOnly is the moderation filter shared by every listing that feeds
+// a public or cross-user surface.
+func approvedOnly(idea *Idea) bool { return idea.ModerationState == ModerationApproved }
+
+// ListAll returns every idea (any author, any visibility, any moderation
+// state), newest first. Callers own the responsibility of not exposing
+// private-idea CONTENT — the leaderboard, for example, derives only
+// aggregate numbers from it — and of applying the moderation filter where
+// the surface is public.
 func (s *Store) ListAll() ([]*Idea, error) {
-	return s.list(func(indexEntry) bool { return true })
+	return s.list(func(indexEntry) bool { return true }, nil)
 }
 
-// ListSettled returns every SETTLED idea (any visibility), newest first.
-// Settled ideas power the public credit wall: settlement opened a public
-// GitHub issue, so the idea's existence, title, TLDR, author, and issue URL
-// are already public — the credit wall exposes exactly that and nothing
-// more (never the body, never unsettled ideas).
+// ListSettled returns every SETTLED, moderation-APPROVED idea (any
+// visibility), newest first. Settled ideas power the public credit wall:
+// settlement opened a public GitHub issue, so the idea's existence, title,
+// TLDR, author, and issue URL are already public — the credit wall exposes
+// exactly that and nothing more (never the body, never unsettled ideas). A
+// quarantined settled idea keeps its lifecycle and history on disk but
+// leaves the wall until reapproved.
 func (s *Store) ListSettled() ([]*Idea, error) {
-	all, err := s.list(func(indexEntry) bool { return true })
+	all, err := s.list(func(indexEntry) bool { return true }, approvedOnly)
 	if err != nil {
 		return nil, err
 	}
@@ -830,7 +1022,10 @@ func (s *Store) ListSettled() ([]*Idea, error) {
 	return out, nil
 }
 
-func (s *Store) list(keep func(indexEntry) bool) ([]*Idea, error) {
+// list walks the index, keeping rows the index filter accepts and ideas the
+// moderation filter accepts (nil = no moderation filter: author-scoped and
+// admin surfaces see every state).
+func (s *Store) list(keep func(indexEntry) bool, moderationOK func(*Idea) bool) ([]*Idea, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	var out []*Idea
@@ -845,6 +1040,9 @@ func (s *Store) list(keep func(indexEntry) bool) ([]*Idea, error) {
 		}
 		if err != nil {
 			return nil, err
+		}
+		if moderationOK != nil && !moderationOK(idea) {
+			continue
 		}
 		out = append(out, idea)
 	}

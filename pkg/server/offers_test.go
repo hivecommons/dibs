@@ -102,6 +102,11 @@ type feedResp struct {
 	} `json:"candidates"`
 }
 
+// createIdea lists an idea through the real HTTP path, then approves it
+// through the moderation path the admin API uses: these fixtures model
+// ideas already cleared for the exchange, so every downstream flow (feed,
+// offer, accept, settle, market) is open to them. Moderation-gated flows
+// have their own fixtures.
 func (f *wave2Fixture) createIdea(t *testing.T, session, title, body, visibility string) store.Idea {
 	t.Helper()
 	rec := doJSON(t, f.h, "POST", "/api/ideas", session,
@@ -109,7 +114,12 @@ func (f *wave2Fixture) createIdea(t *testing.T, session, title, body, visibility
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create idea: %d %s", rec.Code, rec.Body.String())
 	}
-	return decode[store.Idea](t, rec)
+	idea := decode[store.Idea](t, rec)
+	approved, err := f.store.Moderate(idea.ID, store.ModerationApproved, "root", "", idea.ContentRev)
+	if err != nil {
+		t.Fatalf("approve %s: %v", idea.ID, err)
+	}
+	return *approved
 }
 
 func (f *wave2Fixture) feed(t *testing.T, session, repoID string) feedResp {

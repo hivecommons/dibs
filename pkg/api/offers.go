@@ -11,6 +11,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/hivecommons/dibs/pkg/auth"
 	"github.com/hivecommons/dibs/pkg/notify"
 	"github.com/hivecommons/dibs/pkg/registry"
 	"github.com/hivecommons/dibs/pkg/settle"
@@ -80,10 +81,16 @@ type matchView struct {
 }
 
 // handleIdeaMatches is the ideator side: candidate repos for one of the
-// caller's own ideas, scored lazily and cached.
+// caller's own ideas, scored lazily and cached. Suppressed ideas get no
+// matching: LLM spend on unreviewed content is exactly what moderation
+// gates.
 func (a *API) handleIdeaMatches(w http.ResponseWriter, r *http.Request) {
 	idea := a.loadAuthorized(w, r, true)
 	if idea == nil {
+		return
+	}
+	if msg := moderationBlockMsg(idea); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	if a.Engine == nil {
@@ -153,10 +160,15 @@ type offerInput struct {
 
 // handleOffer is the ideator swiping right: offer the idea to one repo. For
 // a PRIVATE idea this is the explicit reveal — and only to that repo's
-// owner.
+// owner. A suppressed idea makes no offers: the reveal would be invisible
+// (the repo owner cannot see it) until approval anyway.
 func (a *API) handleOffer(w http.ResponseWriter, r *http.Request) {
 	idea := a.loadAuthorized(w, r, true)
 	if idea == nil {
+		return
+	}
+	if msg := moderationBlockMsg(idea); msg != "" {
+		writeError(w, http.StatusBadRequest, msg)
 		return
 	}
 	var in offerInput
@@ -377,6 +389,14 @@ func (a *API) handleDecide(w http.ResponseWriter, r *http.Request) {
 	idea, err := a.Store.Get(in.IdeaID)
 	if err != nil {
 		writeStoreError(w, r, err)
+		return
+	}
+	// A suppressed idea is invisible to the repo owner too — no acceptance,
+	// decline, or pass on content awaiting or failing review. The author
+	// (who may own the repo) and admins pass through.
+	viewer := identity(r).Username
+	if !idea.ModerationApproved() && !strings.EqualFold(idea.Author, viewer) && !auth.IsAdmin(viewer) {
+		writeError(w, http.StatusNotFound, "idea not found")
 		return
 	}
 	offer := idea.OfferTo(rp.RepoID)
