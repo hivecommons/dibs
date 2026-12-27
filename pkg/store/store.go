@@ -129,6 +129,9 @@ type Match struct {
 	// ByLLM records whether the score came from the LLM (vs the
 	// deterministic fallback).
 	ByLLM bool `json:"byLLM,omitempty"`
+	// LLMSkipped marks a score a rematch left lexical on purpose because the
+	// repo ranked below its rerank cap, as opposed to an LLM call that failed.
+	LLMSkipped bool `json:"llmSkipped,omitempty"`
 }
 
 // CNCFMatch is a cached idea↔CNCF project fit score.
@@ -164,6 +167,10 @@ type Idea struct {
 	// CNCFCatalogHash fingerprints the catalog and matching version used for
 	// CNCFMatches; a missing or different value means the cache is stale.
 	CNCFCatalogHash string `json:"cncfCatalogHash,omitempty"`
+	// TLDRTriedAt and CNCFTriedAt record when TLDR and CNCFMatches were last
+	// computed, so fallback results are retried at a bounded rate.
+	TLDRTriedAt time.Time `json:"tldrTriedAt,omitzero"`
+	CNCFTriedAt time.Time `json:"cncfTriedAt,omitzero"`
 	// MatchesUpdatedAt is bumped whenever stored hive/CNCF suggestions change.
 	MatchesUpdatedAt time.Time `json:"matchesUpdatedAt,omitempty"`
 	// SuggestionsSeenAt records when the author last opened this idea's suggestions.

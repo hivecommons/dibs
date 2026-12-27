@@ -66,6 +66,17 @@ const (
 	LLMWeight  = 0.4
 )
 
+// FallbackRetryAfter is how long a fallback result is served before the LLM is
+// tried again for it. Reads come far more often than the gateway recovers, so
+// without a wait every read during an outage would repeat every failed call.
+const FallbackRetryAfter = 15 * time.Minute
+
+// retryDue reports whether a fallback result last attempted at tried should be
+// recomputed. Without an LLM the fallback is the final answer.
+func (e *Engine) retryDue(tried time.Time) bool {
+	return e.LLM != nil && time.Since(tried) >= FallbackRetryAfter
+}
+
 // blendScores combines a BM25-scaled score (0-100) with an LLM score (0-100).
 func blendScores(bm25, llm float64) float64 {
 	return BM25Weight*bm25 + LLMWeight*llm
@@ -128,15 +139,18 @@ func RepoHash(rp *registry.RepoProfile) string {
 
 // EnsureTLDR returns the idea's cached TLDR, generating and persisting one
 // if missing ("X has an idea — let me TLDR it for you").
+// A cached fallback is recognised by its text and regenerated once retryDue
+// allows it.
 func (e *Engine) EnsureTLDR(ctx context.Context, idea *store.Idea) (string, error) {
-	if idea.TLDR != "" {
+	if idea.TLDR != "" && (idea.TLDR != FallbackTLDR(idea) || !e.retryDue(idea.TLDRTriedAt)) {
 		return idea.TLDR, nil
 	}
 	expected := idea.UpdatedAt
 	tldr := e.generateTLDR(ctx, idea)
-	updated, committed, err := e.commitIfFresh(idea.ID, expected, func(i *store.Idea) {
-		if i.TLDR == "" {
+	updated, committed, err := e.commitIfFresh(ctx, idea.ID, expected, func(i *store.Idea) {
+		if i.TLDR == idea.TLDR {
 			i.TLDR = tldr
+			i.TLDRTriedAt = time.Now().UTC()
 		}
 	})
 	if err != nil {
@@ -145,7 +159,7 @@ func (e *Engine) EnsureTLDR(ctx context.Context, idea *store.Idea) (string, erro
 	if !committed {
 		return tldr, nil
 	}
-	idea.TLDR = updated.TLDR
+	idea.TLDR, idea.TLDRTriedAt = updated.TLDR, updated.TLDRTriedAt
 	return updated.TLDR, nil
 }
 
@@ -190,9 +204,10 @@ func truncate(s string, n int) string {
 
 // MatchesForIdea returns the idea's candidate repos (accepting-only, minus
 // passed/offered ones), scoring lazily: cached matches whose RepoHash still
-// matches are reused; everything else is (re)scored, persisted, and — if
-// strong and fresh — notified to both sides. The full set is persisted; the
-// returned slice is sorted by score desc and capped at MaxMatches.
+// matches are reused (fallback scores only until retryDue); everything else
+// is (re)scored, persisted, and (if strong and fresh) notified to both
+// sides. The full set is persisted; the returned slice is sorted by score desc
+// and capped at MaxMatches.
 func (e *Engine) MatchesForIdea(ctx context.Context, idea *store.Idea) ([]store.Match, error) {
 	expected := idea.UpdatedAt
 	cached := map[string]store.Match{}
@@ -201,7 +216,7 @@ func (e *Engine) MatchesForIdea(ctx context.Context, idea *store.Idea) ([]store.
 	}
 	var out []store.Match
 	var notify []pendingMatch
-	changed := false
+	changed, rescored := false, false
 	// All hive-managed repos are candidates; acceptingIdeas is a boost, not a
 	// gate (no hub repo has opted in yet — a gate would empty the pool).
 	for _, rp := range e.Registry.List(false) {
@@ -210,24 +225,34 @@ func (e *Engine) MatchesForIdea(ctx context.Context, idea *store.Idea) ([]store.
 			continue
 		}
 		hash := RepoHash(&rp)
-		if m, ok := cached[rp.RepoID]; ok && m.RepoHash == hash {
-			out = append(out, m)
+		old, ok := cached[rp.RepoID]
+		ok = ok && old.RepoHash == hash
+		if ok && !e.retryMatch(old) {
+			out = append(out, old)
 			continue
 		}
 		m := e.score(ctx, idea, &rp, hash)
 		boostAccepting(&m, &rp)
-		out = append(out, m)
 		changed = true
-		if m.Score >= NotifyThreshold {
+		if ok && !m.ByLLM {
+			old.SuggestedAt = m.SuggestedAt
+			out = append(out, old)
+			continue
+		}
+		out = append(out, m)
+		rescored = true
+		if m.Score >= NotifyThreshold && !(ok && old.Score >= NotifyThreshold) {
 			notify = append(notify, pendingMatch{repo: rp, score: m.Score})
 		}
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
 	if changed {
 		persisted := append([]store.Match(nil), out...)
-		_, committed, err := e.commitIfFresh(idea.ID, expected, func(i *store.Idea) {
+		_, committed, err := e.commitIfFresh(ctx, idea.ID, expected, func(i *store.Idea) {
 			i.Matches = persisted
-			i.MatchesUpdatedAt = time.Now().UTC()
+			if rescored {
+				i.MatchesUpdatedAt = time.Now().UTC()
+			}
 		})
 		if err != nil {
 			return nil, err
@@ -243,19 +268,36 @@ func (e *Engine) MatchesForIdea(ctx context.Context, idea *store.Idea) ([]store.
 	return out, nil
 }
 
+// retryMatch reports whether a cached match is a fallback whose LLM score is
+// due for another attempt.
+func (e *Engine) retryMatch(m store.Match) bool {
+	return !m.ByLLM && !m.LLMSkipped && e.retryDue(m.SuggestedAt)
+}
+
 // ScoreForRepo returns the (cached or fresh) match between one idea and one
 // repo — the repo-side feed uses this so both directions share the cache.
 func (e *Engine) ScoreForRepo(ctx context.Context, idea *store.Idea, rp *registry.RepoProfile) (store.Match, error) {
 	hash := RepoHash(rp)
-	for _, m := range idea.Matches {
-		if m.RepoID == rp.RepoID && m.RepoHash == hash {
-			return m, nil
+	var old *store.Match
+	for k := range idea.Matches {
+		if m := &idea.Matches[k]; m.RepoID == rp.RepoID && m.RepoHash == hash {
+			if !e.retryMatch(*m) {
+				return *m, nil
+			}
+			old = m
+			break
 		}
 	}
 	expected := idea.UpdatedAt
 	m := e.score(ctx, idea, rp, hash)
 	boostAccepting(&m, rp)
-	_, committed, err := e.commitIfFresh(idea.ID, expected, func(i *store.Idea) {
+	retryFailed := old != nil && !m.ByLLM
+	if retryFailed {
+		tried := m.SuggestedAt
+		m = *old
+		m.SuggestedAt = tried
+	}
+	_, committed, err := e.commitIfFresh(ctx, idea.ID, expected, func(i *store.Idea) {
 		kept := m
 		replaced := false
 		for k := range i.Matches {
@@ -268,12 +310,14 @@ func (e *Engine) ScoreForRepo(ctx context.Context, idea *store.Idea, rp *registr
 		if !replaced {
 			i.Matches = append(i.Matches, kept)
 		}
-		i.MatchesUpdatedAt = time.Now().UTC()
+		if !retryFailed {
+			i.MatchesUpdatedAt = time.Now().UTC()
+		}
 	})
 	if err != nil {
 		return store.Match{}, err
 	}
-	if committed && m.Score >= NotifyThreshold {
+	if committed && m.Score >= NotifyThreshold && !(old != nil && old.Score >= NotifyThreshold) {
 		e.notifyMatches(idea, []pendingMatch{{repo: *rp, score: m.Score}})
 	}
 	return m, nil
@@ -311,9 +355,19 @@ func (e *Engine) cncfMatchesForIdea(ctx context.Context, idea *store.Idea, persi
 	// does the same for its callers. So a hash match means neither the
 	// idea, catalog, nor matching semantics changed.
 	catalogHash := e.CatalogFingerprint()
-	if persist && idea.CNCFCatalogHash == catalogHash {
+	cached := persist && idea.CNCFCatalogHash == catalogHash
+	if cached && !e.retryCNCF(idea) {
 		return append([]CNCFMatch{}, idea.CNCFMatches...), nil
 	}
+	// A retry keeps the cached membership and asks the LLM only about the
+	// projects in it that still carry a fallback score.
+	prior := map[string]CNCFMatch{}
+	if cached {
+		for _, m := range idea.CNCFMatches {
+			prior[strings.ToLower(m.RepoID)] = m
+		}
+	}
+	improved := false
 	expected := idea.UpdatedAt
 	scanned := len(e.Catalog.List())
 	candidates := e.Catalog.TopK(idea.Title+" "+idea.Body, MaxCNCFCandidates)
@@ -344,6 +398,10 @@ func (e *Engine) cncfMatchesForIdea(ctx context.Context, idea *store.Idea, persi
 	}
 	out := make([]CNCFMatch, 0, len(candidates))
 	for i, c := range candidates {
+		old, known := prior[strings.ToLower(c.Project.RepoID)]
+		if cached && !known {
+			continue
+		}
 		m := CNCFMatch{
 			Name:     c.Project.Name,
 			RepoID:   c.Project.RepoID,
@@ -353,12 +411,15 @@ func (e *Engine) cncfMatchesForIdea(ctx context.Context, idea *store.Idea, persi
 			Score:    bm25ToScore(c.Score, topScore),
 			Reason:   "BM25 keyword fit across CNCF project metadata",
 		}
-		if e.LLM != nil {
+		if old.ByLLM {
+			m = old
+		} else if e.LLM != nil {
 			if score, reason, err := e.llmScoreCNCF(ctx, idea, c.Project); err == nil {
 				// Blend with the BM25 baseline instead of replacing it — see
 				// blendScores.
 				llmStats.record(opCNCFScore, outcomeLLMOK)
 				m.Score, m.Reason, m.ByLLM = blendScores(m.Score, score), reason, true
+				improved = true
 			} else {
 				llmStats.record(opCNCFScore, outcomeForErr(err))
 				slog.Warn("match cncf llm score failed, using BM25 fallback", "op", opCNCFScore, "idea_id", idea.ID, "repo_id", c.Project.RepoID, "err", err)
@@ -378,20 +439,44 @@ func (e *Engine) cncfMatchesForIdea(ctx context.Context, idea *store.Idea, persi
 		out = append(out, m)
 	}
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Score > out[j].Score })
+	if cached && !improved {
+		// The retry failed again: keep the cached set and only restart the wait.
+		if _, _, err := e.commitIfFresh(ctx, idea.ID, expected, func(i *store.Idea) {
+			i.CNCFTriedAt = time.Now().UTC()
+		}); err != nil {
+			return nil, err
+		}
+		return append([]CNCFMatch{}, idea.CNCFMatches...), nil
+	}
 	if persist && e.Store != nil {
 		persisted := e.nonHiveCNCF(out)
 		if len(persisted) > MaxMatches {
 			persisted = persisted[:MaxMatches]
 		}
-		if _, _, err := e.commitIfFresh(idea.ID, expected, func(i *store.Idea) {
+		if _, _, err := e.commitIfFresh(ctx, idea.ID, expected, func(i *store.Idea) {
 			i.CNCFMatches = persisted
 			i.CNCFCatalogHash = catalogHash
 			i.MatchesUpdatedAt = time.Now().UTC()
+			i.CNCFTriedAt = i.MatchesUpdatedAt
 		}); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
+}
+
+// retryCNCF reports whether the cached CNCF set holds a fallback score that is
+// due for another LLM attempt.
+func (e *Engine) retryCNCF(idea *store.Idea) bool {
+	if e.Store == nil || !e.retryDue(idea.CNCFTriedAt) {
+		return false
+	}
+	for _, m := range idea.CNCFMatches {
+		if !m.ByLLM {
+			return true
+		}
+	}
+	return false
 }
 
 // boostAccepting bumps an opted-in repo's score so accepting repos rank
@@ -530,6 +615,11 @@ func (e *Engine) RematchIdea(ctx context.Context, idea *store.Idea, persist bool
 	if rerank > MaxCNCFCandidates {
 		rerank = MaxCNCFCandidates
 	}
+	if e.LLM != nil {
+		for i := rerank; i < len(matches); i++ {
+			matches[i].LLMSkipped = true
+		}
+	}
 	for i := 0; i < rerank; i++ {
 		rp := baseline[i].Repo
 		llmMatch := e.score(ctx, &work, &rp, RepoHash(&rp))
@@ -559,6 +649,11 @@ func (e *Engine) RematchIdea(ctx context.Context, idea *store.Idea, persist bool
 	cncf, err := e.cncfMatchesForIdea(ctx, &work, false, progress)
 	if err != nil {
 		return "", nil, nil, err
+	}
+	// A dry run is applied later without this context, so an interrupted run
+	// must fail here even when it does not persist.
+	if err := ctx.Err(); err != nil {
+		return "", nil, nil, fmt.Errorf("match: rematch interrupted: %w", err)
 	}
 	cncf = e.nonHiveCNCF(cncf)
 	if len(cncf) > RematchCNCFKeep {
@@ -601,10 +696,14 @@ var errStaleSnapshot = errors.New("match: stale idea snapshot")
 
 // commitIfFresh is the single gate through which Engine writers release side
 // effects. It runs apply on the stored idea and persists the result only if
-// the idea is still the version captured at expected; otherwise it writes
-// nothing and reports committed=false. Callers must notify (or otherwise act
-// on the computed results) only when committed is true.
-func (e *Engine) commitIfFresh(ideaID string, expected time.Time, apply func(*store.Idea)) (updated *store.Idea, committed bool, err error) {
+// the idea is still the version captured at expected and ctx is not done (LLM
+// calls fail once it is, leaving only fallbacks); otherwise it writes nothing
+// and reports committed=false. Callers must notify (or otherwise act on the
+// computed results) only when committed is true.
+func (e *Engine) commitIfFresh(ctx context.Context, ideaID string, expected time.Time, apply func(*store.Idea)) (updated *store.Idea, committed bool, err error) {
+	if ctx.Err() != nil {
+		return nil, false, nil
+	}
 	updated, err = e.Store.Mutate(ideaID, false, func(i *store.Idea) error {
 		if !unchangedSince(i, expected) {
 			return errStaleSnapshot
@@ -671,8 +770,11 @@ func (e *Engine) PersistRematchResults(ideaID string, expectedUpdatedAt time.Tim
 		return ErrCatalogChanged
 	}
 	alreadyNotified := map[string]bool{}
-	updated, committed, err := e.commitIfFresh(ideaID, expectedUpdatedAt, func(i *store.Idea) {
-		i.TLDR = tldr
+	updated, committed, err := e.commitIfFresh(context.Background(), ideaID, expectedUpdatedAt, func(i *store.Idea) {
+		if i.TLDR != tldr {
+			i.TLDR = tldr
+			i.TLDRTriedAt = time.Now().UTC()
+		}
 		replaced := make(map[string]bool, len(matches))
 		for _, m := range matches {
 			replaced[strings.ToLower(m.RepoID)] = true
@@ -692,6 +794,7 @@ func (e *Engine) PersistRematchResults(ideaID string, expectedUpdatedAt time.Tim
 			i.CNCFCatalogHash = catalogHash
 		}
 		i.MatchesUpdatedAt = time.Now().UTC()
+		i.CNCFTriedAt = i.MatchesUpdatedAt
 	})
 	if err != nil {
 		return err

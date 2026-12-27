@@ -323,6 +323,25 @@ func TestRepoFeedToleratesEngineFailures(t *testing.T) {
 	}
 }
 
+// TestRepoFeedCarriesFreshTLDR: the feed response that generates an idea's
+// TLDR also returns it.
+func TestRepoFeedCarriesFreshTLDR(t *testing.T) {
+	a, mux := newAPIFixture(t)
+	a.Engine = &match.Engine{Store: a.Store.(*store.Store), Registry: a.Registry.(*registry.Registry)}
+	mustCreate(t, a, "bob", "Candidate", store.VisibilityPublic, store.StatusDraft)
+
+	rec := do(t, mux, ident("alice"), "GET", "/api/repos/kubestellar/dibs/feed", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("feed: %d body=%s", rec.Code, rec.Body.String())
+	}
+	out := decodeBody[struct {
+		Candidates []matchView `json:"candidates"`
+	}](t, rec)
+	if len(out.Candidates) != 1 || out.Candidates[0].Idea == nil || out.Candidates[0].Idea.TLDR == "" {
+		t.Fatalf("first feed read must carry the generated TLDR: %+v", out.Candidates)
+	}
+}
+
 // TestLegacySettleStoreFailureAfterIssueOpened covers the branch where the
 // GitHub issue was opened but recording the settlement fails: the handler
 // must return 500 (the accept Mutate already succeeded, so the idea stays

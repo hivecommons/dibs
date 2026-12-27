@@ -341,13 +341,14 @@ func (a *API) handleRepoFeed(w http.ResponseWriter, r *http.Request) {
 // repoView scores one idea for one repo (cached both directions) and
 // ensures the TLDR exists for display.
 func (a *API) repoView(ctx context.Context, idea *store.Idea, rp *registry.RepoProfile) matchView {
-	v := matchView{Idea: a.publicIdeaView(idea, rp.Owner)}
 	if a.Engine == nil {
-		return v
+		return matchView{Idea: a.publicIdeaView(idea, rp.Owner)}
 	}
 	if _, err := a.Engine.EnsureTLDR(ctx, idea); err != nil {
 		slog.Warn("api ensuring tldr failed", "idea_id", idea.ID, "err", err)
 	}
+	// The view is a copy, so take it after EnsureTLDR has filled idea.TLDR.
+	v := matchView{Idea: a.publicIdeaView(idea, rp.Owner)}
 	m, err := a.Engine.ScoreForRepo(ctx, idea, rp)
 	if err != nil {
 		slog.Warn("api scoring failed", "idea_id", idea.ID, "repo_id", rp.RepoID, "err", err)
