@@ -989,8 +989,9 @@ func (s *Store) ListOfferedTo(repoIDs []string) ([]*Idea, error) {
 }
 
 // approvedOnly is the moderation filter shared by every listing that feeds
-// a public or cross-user surface.
-func approvedOnly(idea *Idea) bool { return idea.ModerationState == ModerationApproved }
+// a public or cross-user surface. It defers to ModerationApproved so the
+// "cleared for public exposure" rule lives in one place.
+func approvedOnly(idea *Idea) bool { return idea.ModerationApproved() }
 
 // ListAll returns every idea (any author, any visibility, any moderation
 // state), newest first. Callers own the responsibility of not exposing

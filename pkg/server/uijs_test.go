@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -151,5 +152,129 @@ console.log(JSON.stringify([recordLevel(silent), Math.round(recordLevel(square) 
 		if got[i] != w {
 			t.Errorf("case %d = %v, want %v (all %v)", i, got[i], w, got)
 		}
+	}
+}
+
+// TestUIWizardModerationGate pins the submission wizard's step ③ behavior
+// under moderation states: a suppressed idea (pending, flagged, rejected)
+// must not fetch matches, promise offer actions, or show the external-offer
+// panel — all of those 400 until an admin approves — while an approved (or
+// legacy state-less) idea keeps the immediate match flow.
+func TestUIWizardModerationGate(t *testing.T) {
+	h := newTestServer(t, "/")
+	rec := doJSON(t, h, "GET", "/", "", nil)
+	body := rec.Body.String()
+
+	run := func(ideaJSON string) map[string]any {
+		t.Helper()
+		script := `
+var calls = [];
+var els = {};
+function fakeEl(id) {
+  if (!els[id]) els[id] = {id: id, innerHTML: '', textContent: '', hidden: false, kids: [],
+    appendChild: function (c) { this.kids.push(c); return c; }};
+  return els[id];
+}
+var $ = fakeEl;
+var document = {createElement: function (tag) { return {tag: tag, textContent: '', className: ''}; }};
+function setWizStep(n) { calls.push('step' + n); }
+function symChip(s) { return '$' + s + ' '; }
+function esc(s) { return String(s).replace(/&/g, '&amp;'); }
+function showErr(m) { calls.push('err:' + m); }
+var listingTargetRepo = null;
+function renderWizMatches() { calls.push('renderWizMatches'); }
+var moderationLabels = { pending: 'awaiting review', flagged: 'flagged', rejected: 'rejected' };
+var IDEA = ` + ideaJSON + `;
+function saveIdea() { return Promise.resolve(IDEA); }
+function api(method, path) { calls.push(method + ' ' + path); return Promise.resolve({matches: [], cncf: []}); }
+` + uiJSFunc(t, body, "moderationReason") + "\n" +
+			uiJSFunc(t, body, "renderWizPending") + "\n" +
+			uiJSFunc(t, body, "goWizMatch") + `
+goWizMatch();
+setTimeout(function () {
+  console.log(JSON.stringify({
+    calls: calls,
+    extHidden: els['wiz-external'] ? els['wiz-external'].hidden : 'missing',
+    note: els['wiz-saved-note'] ? els['wiz-saved-note'].innerHTML : 'missing',
+    matches: (els['wiz-matches'].kids || []).map(function (k) { return k.textContent; })
+  }));
+}, 0);
+`
+		var got map[string]any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(runUIJS(t, script))), &got); err != nil {
+			t.Fatalf("bad node output: %v", err)
+		}
+		return got
+	}
+
+	cases := []struct {
+		name      string
+		ideaJSON  string
+		wantCalls []string // exact call log
+		wantExt   bool     // external-offer panel hidden?
+		noteHas   string   // substring required in the saved note
+		matchHas  string   // substring required in the matches area text
+	}{
+		{
+			name:      "pending idea skips matching and offers",
+			ideaJSON:  `{"id":"i1","symbol":"ABC","title":"Tabs & spaces","moderationState":"pending"}`,
+			wantCalls: []string{"step3"},
+			wantExt:   true,
+			noteHas:   "awaiting review",
+			matchHas:  "Awaiting admin review",
+		},
+		{
+			name:      "approved idea keeps the immediate match flow",
+			ideaJSON:  `{"id":"i2","symbol":"XYZ","title":"Fine","moderationState":"approved"}`,
+			wantCalls: []string{"step3", "GET ideas/i2/matches", "renderWizMatches"},
+			wantExt:   false,
+			noteHas:   "Offer it to a hive repo",
+			matchHas:  "",
+		},
+		{
+			name:      "legacy state-less idea treated as approved",
+			ideaJSON:  `{"id":"i4","symbol":"OLD","title":"Legacy"}`,
+			wantCalls: []string{"step3", "GET ideas/i4/matches", "renderWizMatches"},
+			wantExt:   false,
+			noteHas:   "Offer it to a hive repo",
+			matchHas:  "",
+		},
+		{
+			name: "rejected idea shows the reason and the revise path",
+			ideaJSON: `{"id":"i3","symbol":"REJ","title":"Spammy","moderationState":"rejected",` +
+				`"reviews":[{"to":"rejected","reason":"promo links"}]}`,
+			wantCalls: []string{"step3"},
+			wantExt:   true,
+			noteHas:   "rejected",
+			matchHas:  "promo links",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := run(tc.ideaJSON)
+			var calls []string
+			for _, c := range got["calls"].([]any) {
+				calls = append(calls, c.(string))
+			}
+			if !slices.Equal(calls, tc.wantCalls) {
+				t.Errorf("calls = %v, want %v", calls, tc.wantCalls)
+			}
+			if ext, _ := got["extHidden"].(bool); ext != tc.wantExt {
+				t.Errorf("wiz-external hidden = %v, want %v", ext, tc.wantExt)
+			}
+			note, _ := got["note"].(string)
+			if !strings.Contains(note, tc.noteHas) {
+				t.Errorf("saved note %q missing %q", note, tc.noteHas)
+			}
+			var matchText string
+			if ms, ok := got["matches"].([]any); ok {
+				for _, m := range ms {
+					matchText += m.(string)
+				}
+			}
+			if tc.matchHas != "" && !strings.Contains(matchText, tc.matchHas) {
+				t.Errorf("matches text %q missing %q", matchText, tc.matchHas)
+			}
+		})
 	}
 }

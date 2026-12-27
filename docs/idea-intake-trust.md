@@ -12,9 +12,11 @@ into a popularity contest. Use authenticated identity, explicit moderation, and
 an explainable quality hint. Maintainers retain acceptance and merge authority.
 No anonymous uploads, payments, external database, or automatic account bans.
 
-Today ideas have public/private visibility and a settlement lifecycle (`draft`,
+Before the moderation-states section below shipped, ideas had public/private
+visibility and a settlement lifecycle (`draft`,
 `offered`, `accepted`, `declined`, `issue_launched`, `settled`), but no separate
-moderation state. Authentication, CSRF checks, idea-size bounds, and the upload
+moderation state; `moderationState` now carries that dimension. Authentication,
+CSRF checks, idea-size bounds, and the upload
 size cap remain prerequisites, not replacements for abuse controls. The existing
 admin access boundary is `DIBS_ADMINS`.
 
@@ -129,7 +131,12 @@ admin review queue; do not silently grandfather content as trusted.~~ Items (1)
 and (2) shipped in [#790](https://github.com/hivecommons/dibs/issues/790) under
 its option-A decision: existing ideas migrate to `approved` (not `pending`) so
 nothing visible today is withdrawn, and the admin review queue is
-`GET /api/admin/ideas?moderation=pending`. Roll out
+`GET /api/admin/ideas?moderation=pending`. The author side of the UX ships in
+the web app (a moderation chip with the latest reviewer reason on the author's
+own ideas, and a pending-state handoff in the submission wizard); the admin
+side is API-only for now — the queue endpoint above plus
+`POST /api/admin/ideas/{id}/moderate` — with no review queue or moderate
+action in the web frontend yet. Roll out
 with queue capacity and author-facing notice, not an unexplained disappearance.
 
 Each implementation should include tests for unauthorized/stale review decisions,
