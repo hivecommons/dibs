@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"html/template"
 	"io"
+	"log/slog"
 	"net/http"
 	"time"
 )
@@ -118,7 +119,19 @@ func (c *HTTPHubClient) WhoAmIBearer(ctx context.Context, token string) (*Identi
 	return c.doWhoAmI(req)
 }
 
+// doWhoAmI logs every failure other than a plain "not authenticated": callers
+// answer those with a generic message, so this is the only record of why the
+// hub could not be used. The cause never carries the cookie or token.
 func (c *HTTPHubClient) doWhoAmI(req *http.Request) (*Identity, error) {
+	id, err := c.askHub(req)
+	// A client that hung up is not a hub failure.
+	if err != nil && !errors.Is(err, ErrUnauthenticated) && !errors.Is(req.Context().Err(), context.Canceled) {
+		slog.Warn("auth hub check failed", "err", err)
+	}
+	return id, err
+}
+
+func (c *HTTPHubClient) askHub(req *http.Request) (*Identity, error) {
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return nil, fmt.Errorf("auth: hub unreachable: %w", err)

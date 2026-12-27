@@ -18,6 +18,9 @@ is not yet known. If a recent merge is the obvious cause, go straight to
      flushed periodically and show which route groups are failing or slow.
    - `api internal error` and `intake internal error` lines carry the cause of
      a 500 in `err`, with the `method` and `route` that failed.
+   - `auth hub check failed` lines carry in `err` why the Hive Hub could not
+     verify a session or token: unreachable, an unexpected status, or an
+     unreadable reply. The web API answers 502 `auth backend unavailable`.
    - `intake extraction worker failed` lines (`ext`, `err`, `timed_out`)
      record why a document upload was answered 400, so no 5xx is counted.
      `exit status 1` is usually an unreadable document; `exit status 2`,
