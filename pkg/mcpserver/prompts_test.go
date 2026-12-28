@@ -94,3 +94,61 @@ func TestRecallIdeasPromptIsAdvertised(t *testing.T) {
 		t.Error("limit argument not honoured")
 	}
 }
+
+// submit_idea stores a private draft, so no served string may promise that the
+// idea will be publicly listed.
+func TestServedTextSaysSubmitIdeaCreatesPrivateDraft(t *testing.T) {
+	ctx := context.Background()
+	server := mcpsdk.NewServer(&mcpsdk.Implementation{Name: serverName, Version: serverVersion}, nil)
+	registerTools(server, &tools{})
+	registerPrompts(server)
+
+	serverTransport, clientTransport := mcpsdk.NewInMemoryTransports()
+	serverSession, err := server.Connect(ctx, serverTransport, nil)
+	if err != nil {
+		t.Fatalf("server connect: %v", err)
+	}
+	defer serverSession.Close()
+	client := mcpsdk.NewClient(&mcpsdk.Implementation{Name: "test", Version: serverVersion}, nil)
+	session, err := client.Connect(ctx, clientTransport, nil)
+	if err != nil {
+		t.Fatalf("client connect: %v", err)
+	}
+	defer session.Close()
+
+	served := map[string]string{}
+
+	list, err := session.ListTools(ctx, nil)
+	if err != nil {
+		t.Fatalf("ListTools: %v", err)
+	}
+	for _, tool := range list.Tools {
+		if tool.Name == "submit_idea" {
+			served["tool description"] = tool.Description
+		}
+	}
+
+	prompt, err := session.GetPrompt(ctx, &mcpsdk.GetPromptParams{Name: recallIdeasPrompt})
+	if err != nil {
+		t.Fatalf("GetPrompt: %v", err)
+	}
+	served["prompt"] = prompt.Messages[0].Content.(*mcpsdk.TextContent).Text
+
+	for _, line := range strings.Split(instructionsHTML, "\n") {
+		if strings.HasPrefix(line, "<tr><td><code>submit_idea</code>") {
+			served["help page row"] = line
+		}
+	}
+
+	for _, name := range []string{"tool description", "prompt", "help page row"} {
+		text := served[name]
+		if !strings.Contains(text, "private draft") {
+			t.Errorf("%s must say the idea is a private draft: %q", name, text)
+		}
+		for _, claim := range []string{"publicly visible", "creates a public listing", "List an idea"} {
+			if strings.Contains(text, claim) {
+				t.Errorf("%s must not promise a public listing (%q)", name, claim)
+			}
+		}
+	}
+}

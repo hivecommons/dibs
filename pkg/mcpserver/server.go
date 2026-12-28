@@ -160,7 +160,7 @@ where the connector UI allows one.</p>
 <h2>Tools</h2>
 <table>
 <tr><th>Tool</th><th>Auth</th><th>Purpose</th></tr>
-<tr><td><code>submit_idea</code></td><td>required</td><td>List an idea under your name (starts pending review)</td></tr>
+<tr><td><code>submit_idea</code></td><td>required</td><td>Save an idea as a private draft under your name (starts pending review)</td></tr>
 <tr><td><code>list_my_ideas</code></td><td>required</td><td>Your ideas and their status</td></tr>
 <tr><td><code>get_idea</code></td><td>public: none</td><td>Idea detail and settlement state (unreviewed ideas: author/admin only)</td></tr>
 <tr><td><code>list_repos</code></td><td>none</td><td>Registered repo venues</td></tr>
@@ -168,7 +168,7 @@ where the connector UI allows one.</p>
 <h2>Prompts</h2>
 <table>
 <tr><th>Prompt</th><th>Purpose</th></tr>
-<tr><td><code>recall_ideas</code></td><td>Asks the assistant to search its memory and your past conversations for ideas you described but never acted on, then offer to list the ones you pick</td></tr>
+<tr><td><code>recall_ideas</code></td><td>Asks the assistant to search its memory and your past conversations for ideas you described but never acted on, then offer to submit the ones you pick as private drafts</td></tr>
 </table>
 <p>Takes optional <code>scope</code> and <code>limit</code> arguments. Clients
 that surface prompts show it as a slash command.</p>
@@ -243,7 +243,7 @@ func registerTools(server *mcpsdk.Server, t *tools) {
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "submit_idea",
 		Title:       "Submit idea",
-		Description: "Create a Dibs idea owned by the authenticated caller. New ideas start pending moderation review: they become publicly visible and offerable once an admin approves them. Requires Authorization: Bearer <token>.",
+		Description: "Create a private draft Dibs idea owned by the authenticated caller. It is not publicly listed. New drafts start pending moderation review, and admin approval does not make them public. Requires Authorization: Bearer <token>.",
 	}, t.submitIdea)
 	mcpsdk.AddTool(server, &mcpsdk.Tool{
 		Name:        "list_my_ideas",

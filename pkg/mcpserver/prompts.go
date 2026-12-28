@@ -51,7 +51,7 @@ func handleRecallIdeas(_ context.Context, req *mcpsdk.GetPromptRequest) (*mcpsdk
 	}
 
 	return &mcpsdk.GetPromptResult{
-		Description: "Recall unacted-on ideas from this user's history and offer to list them on Dibs.",
+		Description: "Recall unacted-on ideas from this user's history and offer to save them on Dibs as private drafts.",
 		Messages: []*mcpsdk.PromptMessage{{
 			Role:    "user",
 			Content: &mcpsdk.TextContent{Text: recallInstructions(scope, limit)},
@@ -60,8 +60,8 @@ func handleRecallIdeas(_ context.Context, req *mcpsdk.GetPromptRequest) (*mcpsdk
 }
 
 // recallInstructions builds the instruction text. It is deliberately explicit
-// about not submitting anything unasked: the tool it points at writes to a
-// public listing under the user's name, so a confirmation step is part of the
+// about not submitting anything unasked: the tool it points at saves a
+// private draft under the user's name, so a confirmation step is part of the
 // prompt's contract rather than a nicety.
 func recallInstructions(scope, limit string) string {
 	var b strings.Builder
@@ -80,7 +80,7 @@ func recallInstructions(scope, limit string) string {
 
 	b.WriteString("Leave out anything I clearly finished, abandoned on purpose, or that was someone else's idea rather than mine. Prefer specific ideas over vague wishes: \"a CLI that diffs two Helm releases\" is worth listing, \"better tooling\" is not.\n\n")
 
-	b.WriteString("Then ask me which ones to list on Dibs, and submit only the ones I pick, using the submit_idea tool. Do not submit anything before I choose - submit_idea creates a public listing under my name. If you have no bearer token configured, say so instead of guessing, and point me at the endpoint's help page.\n\n")
+	b.WriteString("Then ask me which ones to submit to Dibs, and submit only the ones I pick, using the submit_idea tool. Do not submit anything before I choose - submit_idea creates a private draft under my name, not a public listing. If you have no bearer token configured, say so instead of guessing, and point me at the endpoint's help page.\n\n")
 
 	b.WriteString("If you find nothing worth listing, say that plainly rather than padding the list.")
 
