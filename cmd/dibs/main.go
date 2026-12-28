@@ -102,8 +102,8 @@ func hubURLFromEnv() string {
 // listenMetrics serves the Prometheus /metrics endpoint on addr until it
 // fails. It is a separate listener so ingress, which only targets the
 // application port, can never expose it.
-func listenMetrics(addr string) error {
-	srv := newHTTPServer(addr, server.MetricsHandler())
+func listenMetrics(addr string, extra ...func(io.Writer)) error {
+	srv := newHTTPServer(addr, server.MetricsHandler(extra...))
 	return srv.ListenAndServe()
 }
 
@@ -322,7 +322,9 @@ func run(args []string, stdout, stderr io.Writer, serve func(*http.Server) error
 	// DIBS_METRICS_ADDR (e.g. ":9090") enables the internal /metrics
 	// listener; unset keeps it off.
 	if metricsAddr := envOr("DIBS_METRICS_ADDR", ""); metricsAddr != "" {
-		go func() { slog.Error("metrics listener stopped", "addr", metricsAddr, "err", listenMetrics(metricsAddr)) }()
+		go func() {
+			slog.Error("metrics listener stopped", "addr", metricsAddr, "err", listenMetrics(metricsAddr, server.ModerationMetrics(st)))
+		}()
 	}
 
 	slog.Info("listening", "version", gitShort, "addr", addr, "base_path", displayBasePath(basePath), "hub", hubURL, "data_dir", dataDir)

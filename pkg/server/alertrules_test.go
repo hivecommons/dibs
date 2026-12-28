@@ -136,7 +136,7 @@ func scrapeAllFamilies(t *testing.T) exposition {
 	}
 
 	rr := httptest.NewRecorder()
-	MetricsHandler().ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	MetricsHandler(ModerationMetrics(st)).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if rr.Code != http.StatusOK {
 		t.Fatalf("/metrics status = %d", rr.Code)
 	}

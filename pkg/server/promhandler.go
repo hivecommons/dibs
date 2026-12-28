@@ -1,6 +1,7 @@
 package server
 
 import (
+	"io"
 	"net/http"
 
 	"github.com/hivecommons/dibs/pkg/match"
@@ -10,8 +11,9 @@ import (
 // MetricsHandler serves the cumulative, bounded counters in Prometheus text
 // exposition format at /metrics. It is meant for a separate internal
 // listener (DIBS_METRICS_ADDR), not the public mux, so ingress never
-// reaches it.
-func MetricsHandler() http.Handler {
+// reaches it. extra writers add series that need server state, such as
+// ModerationMetrics.
+func MetricsHandler(extra ...func(io.Writer)) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4; charset=utf-8")
@@ -19,6 +21,9 @@ func MetricsHandler() http.Handler {
 		jobStats.writeProm(w)
 		match.WritePrometheus(w)
 		ratelimit.WritePrometheus(w)
+		for _, write := range extra {
+			write(w)
+		}
 	})
 	return mux
 }

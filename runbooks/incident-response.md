@@ -277,6 +277,12 @@ No alert covers this. Every new idea, and every idea whose author edits its
 title, body or tags, is `pending` and hidden from everyone but its author and
 admins until an admin approves it. `/readyz` stays `ok` while ideas wait.
 
+With metrics on, `dibs_moderation_queue_ideas` counts the `pending` and
+`flagged` ideas, and
+`time() - dibs_moderation_oldest_pending_timestamp_seconds` is how long the
+longest-untouched pending idea has sat. An edit or visibility change restarts
+that idea's clock, so read it as a lower bound on the wait.
+
 1. Check that there is an admin:
    `kubectl -n dibs logs deploy/dibs | grep 'no moderation admins configured'`
    prints a line when `DIBS_ADMINS` was empty at startup. The log may have
