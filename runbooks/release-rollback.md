@@ -89,7 +89,11 @@ After rolling forward, an admin (`DIBS_ADMINS`) compares that list with
 `POST /api/admin/ideas/{id}/moderate` with `"to": "flagged"` and the
 `contentRev` the listing reports. An `approved` idea cannot move directly to
 `pending` or `rejected`: flag it first, then reject it if it was rejected.
-Also review the ideas whose `createdAt` falls inside the rollback.
+Also review, and flag where needed, every idea whose `createdAt` or `updatedAt`
+is later than the backup (the UTC time in `dibs-data-<TS>.tar`), whether or not
+it is on the list. The old image does not return an edited idea to `pending`,
+so an `approved` idea edited while it ran stays approved with unreviewed
+content. The admin listing has no body; read it with `GET /api/ideas/{id}`.
 
 ## 3. Roll back
 
