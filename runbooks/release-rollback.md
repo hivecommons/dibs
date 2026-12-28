@@ -54,7 +54,42 @@ return to [incident-response.md](incident-response.md).
 
 If the release touched the store format (`ideas/`, `index.json`, notifications,
 repo profiles), take a backup before rolling back, per
-[data-recovery.md](data-recovery.md). Older code may not read newer files.
+[data-recovery.md](data-recovery.md). Older code may fail to read newer files,
+or, worse, read them and drop the fields it does not know when it writes them
+back.
+
+### Rolling back past idea moderation
+
+Images built before `b55fda9`
+([#797](https://github.com/hivecommons/dibs/pull/797)) know nothing about
+moderation. While one runs:
+
+- Public ideas are publicly listed whatever their moderation state, including
+  `pending`, `flagged` and `rejected` ones.
+- Any idea it rewrites loses `moderationState`, `contentRev` and `reviews`. A
+  newer image reads a record with no state as `approved`, so after you roll
+  forward a rejected idea can be approved, with no audit trail.
+- Ideas created then have no state and are also read as `approved`, without
+  review.
+
+Images built before `697c52b`
+([#791](https://github.com/hivecommons/dibs/pull/791)) also do not enforce the
+`DIBS_RATE_*` budgets.
+
+Fix forward if you can. If you must roll back past `b55fda9`, first take a
+backup, extract it as in [data-recovery.md](data-recovery.md#take-a-backup)
+(into `v/`), and list the ideas that are not approved:
+
+```sh
+grep -E '"moderationState": "(pending|flagged|rejected)"' v/ideas/*.json > not-approved.txt
+```
+
+After rolling forward, an admin (`DIBS_ADMINS`) compares that list with
+`GET /api/admin/ideas?moderation=approved` and, for each idea on both, sends
+`POST /api/admin/ideas/{id}/moderate` with `"to": "flagged"` and the
+`contentRev` the listing reports. An `approved` idea cannot move directly to
+`pending` or `rejected`: flag it first, then reject it if it was rejected.
+Also review the ideas whose `createdAt` falls inside the rollback.
 
 ## 3. Roll back
 
