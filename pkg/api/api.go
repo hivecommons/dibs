@@ -368,6 +368,11 @@ func moderationNotice(idea *store.Idea, to string) string {
 	}
 	switch to {
 	case store.ModerationApproved:
+		if idea.Visibility == store.VisibilityPrivate {
+			// Approval does not change visibility: a private idea stays out
+			// of every public listing until its author makes it public.
+			return "“" + idea.Title + "” was approved and can be offered to repos. It stays private until you make it public."
+		}
 		return "“" + idea.Title + "” was approved — it is now listed and can be offered to repos."
 	case store.ModerationPending:
 		return "“" + idea.Title + "” was reopened for review."

@@ -409,9 +409,18 @@ func TestAdminIdeasModerationFilter(t *testing.T) {
 
 // TestModerationNotice messages: the author-facing text for each decision.
 func TestModerationNotice(t *testing.T) {
-	idea := &store.Idea{Title: "T", Reviews: []store.ReviewEvent{{To: store.ModerationApproved}}}
+	idea := &store.Idea{Title: "T", Visibility: store.VisibilityPublic, Reviews: []store.ReviewEvent{{To: store.ModerationApproved}}}
 	if got := moderationNotice(idea, store.ModerationApproved); !strings.Contains(got, "approved") {
 		t.Fatalf("approved notice = %q", got)
+	}
+	if got := moderationNotice(idea, store.ModerationApproved); !strings.Contains(got, "now listed") {
+		t.Fatalf("public approved notice = %q, want it to say the idea is listed", got)
+	}
+	// A private idea stays private on approval: the notice must not claim
+	// it is listed, and must say it stays private.
+	priv := &store.Idea{Title: "T", Visibility: store.VisibilityPrivate, Reviews: []store.ReviewEvent{{To: store.ModerationApproved}}}
+	if got := moderationNotice(priv, store.ModerationApproved); strings.Contains(got, "listed") || !strings.Contains(got, "approved") || !strings.Contains(got, "stays private") {
+		t.Fatalf("private approved notice = %q", got)
 	}
 	idea = &store.Idea{Title: "T", Reviews: []store.ReviewEvent{{To: store.ModerationFlagged, Reason: "reports"}}}
 	if got := moderationNotice(idea, store.ModerationFlagged); !strings.Contains(got, "reports") || !strings.Contains(got, "revise") {
