@@ -351,7 +351,7 @@ the PDB to force a drain through.
 | `DIBS_LLM_API_KEY` | Secret (optional) | unset | Gateway API key |
 | `DIBS_LLM_MODEL` | Secret (optional) | `gpt-4o-mini` | Model name sent to the gateway; the gateway must route it (or an alias for it) |
 | `DIBS_GITHUB_TOKEN` | Secret (optional) | unset | **Legacy mode only**: when set, Dibs opens the credited issue server-side on accept. Unset (default), the ideator files a prefilled GitHub issue themselves. Also authenticates the GitHub lookup that verifies a confirmed issue URL (anonymous otherwise) |
-| `DIBS_ADMINS` | Secret (optional) | unset | Comma-separated, case-insensitive GitHub logins granted admin access (idea-moderation endpoints) |
+| `DIBS_ADMINS` | Secret (optional) | unset | Comma-separated, case-insensitive GitHub logins granted admin access (idea-moderation endpoints); unset ⇒ nobody can approve ideas, so every new idea stays `pending` (see the [moderation-queue runbook](../runbooks/incident-response.md#10-idea-moderation-queue)) |
 | `DIBS_CLANKER_MARKERS` | ConfigMap (optional) | `hive: agent=,hivecommons-hive[bot],kubestellar-hive[bot]` | Comma-separated, case-insensitive markers matched against PR branch/labels/body/author to classify agent activity |
 | `DIBS_RATE_CREATE_PER_HOUR` / `DIBS_RATE_CREATE_PER_DAY` | ConfigMap (optional) | `5` / `20` | Per-ideator budget for new ideas (web, API and MCP `submit_idea` combined), per rolling hour / 24 h; `0` = unlimited |
 | `DIBS_RATE_INTAKE_PER_HOUR` / `DIBS_RATE_INTAKE_PER_DAY` | ConfigMap (optional) | `10` / `30` | Per-ideator budget for document/audio uploads and voice recordings, per rolling hour / 24 h; `0` = unlimited |

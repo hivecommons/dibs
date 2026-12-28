@@ -296,6 +296,11 @@ func run(args []string, stdout, stderr io.Writer, serve func(*http.Server) error
 		}
 	}()
 
+	// Without an admin nobody can approve ideas, and nothing else looks wrong.
+	if !auth.HasAdmins() {
+		slog.Warn("no moderation admins configured; new ideas stay pending", "unset_env", "DIBS_ADMINS")
+	}
+
 	handler := server.New(server.Config{
 		BasePath: basePath,
 		HubURL:   hubURL,

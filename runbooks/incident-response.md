@@ -45,6 +45,7 @@ is not yet known. If a recent merge is the obvious cause, go straight to
 | Creating, uploading, refining or editing ideas returns 503 while reads succeed, with `rate limit store failed` in the logs | `rate-limits.json` cannot be written, so metered work is refused | Read the line's `err`. `no space left on device` or `disk quota exceeded`: follow [section 8](#8-data-volume-full). Otherwise check the ownership (65532:65532) and mode of `/data` and the mount. |
 | Errors began right after a rollout | bad release | Follow [release-rollback.md](release-rollback.md). |
 | Pod restarting | crash, OOM or a corrupt store file | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. If the log says `corrupt rate-limits.json`, follow [data-recovery.md](data-recovery.md#corrupt-rate-limitsjson). |
+| A new or edited idea is visible to its author only; no matching or offers | it is waiting for moderation review, or no admin is configured | Follow [section 10](#10-idea-moderation-queue). |
 | 4xx on authenticated routes only | auth or secret misconfiguration | Verify the deployed `dibs-secrets` Secret and `dibs-config` ConfigMap against `deploy/`. |
 | `kubectl drain` or an upgrade stuck on `Cannot evict pod as it would violate the pod's disruption budget` | a voluntary disruption of the single replica was attempted while it runs | Expected: the PodDisruptionBudget (`deploy/pdb.yaml`) is doing its job. Follow the drain procedure in [deploy/README.md](../deploy/README.md); do not delete the PDB to force it through. |
 
@@ -269,3 +270,43 @@ version and no request-based alert fires.
    Nothing yet compares the running version with
    the digest pinned on `main` as a query — when in doubt, check `/healthz`
    against the pin in `deploy/deployment.yaml`.
+
+## 10. Idea moderation queue
+
+No alert covers this. Every new idea, and every idea whose author edits its
+title, body or tags, is `pending` and hidden from everyone but its author and
+admins until an admin approves it. `/readyz` stays `ok` while ideas wait.
+
+1. Check that there is an admin:
+   `kubectl -n dibs logs deploy/dibs | grep 'no moderation admins configured'`
+   prints a line when `DIBS_ADMINS` was empty at startup. The log may have
+   rotated, so also check the Secret:
+   `kubectl -n dibs get secret dibs-secrets -o jsonpath='{.data.DIBS_ADMINS}' | base64 -d`.
+2. To set the list (comma-separated GitHub logins; this replaces it):
+
+   ```sh
+   kubectl -n dibs patch secret dibs-secrets --type merge \
+     -p '{"stringData":{"DIBS_ADMINS":"<login1>,<login2>"}}'
+   kubectl -n dibs rollout restart deploy/dibs
+   ```
+
+3. Review the queue as one of those logins. The admin API takes the Hive Hub
+   session cookie only. Put its value in `HUB_SESSION` without leaving it in
+   the shell history (`read -rs HUB_SESSION`), and never paste it into an issue:
+
+   ```sh
+   curl -fsS --cookie "hive_hub_user=$HUB_SESSION" \
+     '<base>/api/admin/ideas?moderation=pending'
+   ```
+
+4. Read an idea (`GET <base>/api/ideas/{id}`), then decide with the
+   `contentRev` the listing reported. `to` is `approved`, `flagged` or
+   `rejected`; the author sees `reason` when flagged or rejected:
+
+   ```sh
+   curl -fsS --cookie "hive_hub_user=$HUB_SESSION" -H 'Content-Type: application/json' \
+     -d '{"to":"approved","contentRev":<n>,"reason":""}' \
+     '<base>/api/admin/ideas/<id>/moderate'
+   ```
+
+   A 409 means the author edited the idea after you listed it: list again.
