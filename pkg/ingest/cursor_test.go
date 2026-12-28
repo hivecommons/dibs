@@ -163,3 +163,41 @@ func TestCursorPruneKeepsSeenWithinRetryReach(t *testing.T) {
 		t.Fatalf("seen=%v skipped=%v, want both pruned after the retry window", c.Seen, c.Skipped)
 	}
 }
+
+// A repeat skip must not restart the retry window, or an item that fails on
+// every run would hold the listing back forever.
+func TestMarkSkippedRepeatKeepsFirstSkip(t *testing.T) {
+	first := time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)
+	when := first.Add(-time.Hour)
+	c := &Cursor{Seen: map[string]time.Time{}}
+	if !c.markSkipped("broken", when, first) {
+		t.Fatal("first skip: retrying = false, want true")
+	}
+	for _, tc := range []struct {
+		after time.Duration
+		want  bool
+	}{
+		{skipRetry, true},
+		{skipRetry + time.Second, false},
+		{2 * skipRetry, false},
+	} {
+		if got := c.markSkipped("broken", when, first.Add(tc.after)); got != tc.want {
+			t.Fatalf("skip after %v: retrying = %v, want %v", tc.after, got, tc.want)
+		}
+		if got := c.Skipped["broken"]; !got.First.Equal(first) || !got.When.Equal(when) {
+			t.Fatalf("skip after %v: recorded %+v, want first=%v when=%v", tc.after, got, first, when)
+		}
+	}
+}
+
+// An item with no capture time cannot be listed again from a time, so it is
+// retried without being recorded.
+func TestMarkSkippedWithoutCaptureTime(t *testing.T) {
+	c := &Cursor{Seen: map[string]time.Time{}}
+	if !c.markSkipped("undated", time.Time{}, time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC)) {
+		t.Fatal("retrying = false, want true")
+	}
+	if len(c.Skipped) != 0 {
+		t.Fatalf("skipped = %v, want nothing recorded", c.Skipped)
+	}
+}
