@@ -2,6 +2,10 @@ package registry
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 )
 
@@ -83,5 +87,74 @@ func TestListOmitsPassedIdeas(t *testing.T) {
 	}
 	if rp, err := r.Get("org/repo"); err != nil || !rp.HasPassed("idea-1") {
 		t.Fatalf("Get lost PassedIdeas: %+v, %v", rp, err)
+	}
+}
+
+func TestRemovePassedIdea(t *testing.T) {
+	r, dir := newTestRegistry(t)
+	if err := r.Merge([]RepoProfile{
+		{RepoID: "org/a", HiveID: "h", Owner: "alice"},
+		{RepoID: "org/b", HiveID: "h", Owner: "bob"},
+		{RepoID: "org/c", HiveID: "h", Owner: "carol"},
+	}); err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	for _, p := range []struct{ repo, owner, idea string }{
+		{"org/a", "alice", "gone"}, {"org/a", "alice", "kept"},
+		{"org/b", "bob", "gone"}, {"org/c", "carol", "kept"},
+	} {
+		if err := r.AddPassedIdea(p.repo, p.owner, p.idea); err != nil {
+			t.Fatalf("AddPassedIdea(%s, %s): %v", p.repo, p.idea, err)
+		}
+	}
+
+	if err := r.RemovePassedIdea("gone"); err != nil {
+		t.Fatalf("RemovePassedIdea: %v", err)
+	}
+	// Idempotent: an ID no profile names is a no-op.
+	if err := r.RemovePassedIdea("gone"); err != nil {
+		t.Fatalf("repeat RemovePassedIdea: %v", err)
+	}
+
+	raw, err := os.ReadFile(filepath.Join(dir, "repos.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), `"gone"`) {
+		t.Fatalf("repos.json still names the removed idea: %s", raw)
+	}
+	r2, err := New(dir)
+	if err != nil {
+		t.Fatalf("reopen: %v", err)
+	}
+	for repo, want := range map[string][]string{"org/a": {"kept"}, "org/b": nil, "org/c": {"kept"}} {
+		rp, err := r2.Get(repo)
+		if err != nil {
+			t.Fatalf("Get(%s): %v", repo, err)
+		}
+		if !reflect.DeepEqual(rp.PassedIdeas, want) {
+			t.Fatalf("%s PassedIdeas = %v, want %v", repo, rp.PassedIdeas, want)
+		}
+	}
+}
+
+func TestRemovePassedIdeaPersistFailureRollsBack(t *testing.T) {
+	r, dir := newTestRegistry(t)
+	if err := r.Merge([]RepoProfile{{RepoID: "org/a", HiveID: "h", Owner: "alice"}}); err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	if err := r.AddPassedIdea("org/a", "alice", "idea-1"); err != nil {
+		t.Fatalf("AddPassedIdea: %v", err)
+	}
+	r.path = filepath.Join(dir, "missing", "repos.json")
+	if err := r.RemovePassedIdea("idea-1"); err == nil {
+		t.Fatal("RemovePassedIdea persisted into a missing dir")
+	}
+	rp, err := r.Get("org/a")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
+	}
+	if !rp.HasPassed("idea-1") {
+		t.Fatalf("failed remove was not rolled back: %v", rp.PassedIdeas)
 	}
 }

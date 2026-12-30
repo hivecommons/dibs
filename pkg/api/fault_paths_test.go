@@ -259,11 +259,19 @@ func TestDecidePassRegistryFailure(t *testing.T) {
 // fails with applyErr when set (nil keeps the real mutation).
 type faultRegistry struct {
 	RepoRegistry
-	getErr   error
-	applyErr error
+	getErr    error
+	applyErr  error
+	removeErr error
 }
 
 func (r *faultRegistry) AddPassedIdea(repoID, actor, ideaID string) error { return errBoom }
+
+func (r *faultRegistry) RemovePassedIdea(ideaID string) error {
+	if r.removeErr != nil {
+		return r.removeErr
+	}
+	return r.RepoRegistry.RemovePassedIdea(ideaID)
+}
 
 func (r *faultRegistry) ApplyOwnerUpdate(repoID, actor string, upd registry.OwnerUpdate) (*registry.RepoProfile, error) {
 	if r.applyErr != nil {

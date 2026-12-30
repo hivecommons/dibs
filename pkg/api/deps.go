@@ -46,6 +46,7 @@ type RepoRegistry interface {
 	ListByOwner(owner string) []registry.RepoProfile
 	ApplyOwnerUpdate(repoID, actor string, upd registry.OwnerUpdate) (*registry.RepoProfile, error)
 	AddPassedIdea(repoID, actor, ideaID string) error
+	RemovePassedIdea(ideaID string) error
 	Merge(incoming []registry.RepoProfile) error
 }
 

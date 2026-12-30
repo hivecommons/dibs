@@ -564,3 +564,39 @@ func (r *Registry) AddPassedIdea(repoID, actor, ideaID string) error {
 	}
 	return nil
 }
+
+// RemovePassedIdea drops ideaID from every profile's PassedIdeas — the
+// inverse of AddPassedIdea, for when the idea itself is deleted from the
+// store. It persists once, and not at all when no profile names the ID
+// (idempotent). On a persist failure every profile is rolled back.
+func (r *Registry) RemovePassedIdea(ideaID string) error {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	prev := map[*RepoProfile][]string{}
+	for _, rp := range r.repos {
+		if !rp.HasPassed(ideaID) {
+			continue
+		}
+		prev[rp] = rp.PassedIdeas
+		kept := make([]string, 0, len(rp.PassedIdeas)-1)
+		for _, id := range rp.PassedIdeas {
+			if id != ideaID {
+				kept = append(kept, id)
+			}
+		}
+		if len(kept) == 0 {
+			kept = nil
+		}
+		rp.PassedIdeas = kept
+	}
+	if len(prev) == 0 {
+		return nil
+	}
+	if err := r.persistLocked(); err != nil {
+		for rp, ids := range prev {
+			rp.PassedIdeas = ids
+		}
+		return err
+	}
+	return nil
+}

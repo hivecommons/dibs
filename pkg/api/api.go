@@ -829,6 +829,13 @@ func (a *API) handleDeleteIdea(w http.ResponseWriter, r *http.Request) {
 		writeStoreError(w, r, err)
 		return
 	}
+	// The idea is gone: drop its ID from every repo's passed list so the
+	// registry keeps no reference to a record that no longer exists. A
+	// failure here leaves only a dead ID behind (HasPassed of an ID no idea
+	// carries changes nothing), so the delete still succeeds.
+	if err := a.Registry.RemovePassedIdea(idea.ID); err != nil {
+		slog.Warn("api pruning passed idea failed", "idea_id", idea.ID, "err", err)
+	}
 	w.WriteHeader(http.StatusNoContent)
 }
 
