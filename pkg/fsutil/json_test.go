@@ -93,3 +93,76 @@ func TestAtomicWriteJSONErrors(t *testing.T) {
 		assertNoTempFiles(t, dir)
 	})
 }
+
+func TestAtomicWriteFileSyncs(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "x.json")
+	origFile, origDir := syncFile, syncDir
+	t.Cleanup(func() { syncFile, syncDir = origFile, origDir })
+	var order []string
+	syncFile = func(f *os.File) error {
+		// The temp file must be synced before it is renamed into place.
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("destination exists before temp file sync: %v", err)
+		}
+		order = append(order, "file")
+		return origFile(f)
+	}
+	syncDir = func(d string) error {
+		if d != dir {
+			t.Errorf("synced dir %q, want %q", d, dir)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != "data" {
+			t.Errorf("destination before dir sync = %q, err = %v", got, err)
+		}
+		order = append(order, "dir")
+		return origDir(d)
+	}
+	if err := AtomicWriteFile(path, []byte("data")); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Join(order, ",") != "file,dir" {
+		t.Fatalf("sync order = %v, want [file dir]", order)
+	}
+}
+
+func TestAtomicWriteFileSyncErrors(t *testing.T) {
+	boom := errors.New("boom")
+	origFile, origDir := syncFile, syncDir
+	t.Cleanup(func() { syncFile, syncDir = origFile, origDir })
+
+	t.Run("temp file sync error preserves existing file", func(t *testing.T) {
+		syncFile, syncDir = func(*os.File) error { return boom }, origDir
+		dir := t.TempDir()
+		path := filepath.Join(dir, "x.json")
+		if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := AtomicWriteFile(path, []byte("new"))
+		if err == nil || !strings.HasPrefix(err.Error(), "syncing temp file:") || !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want wrapped syncing temp file error", err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != "original" {
+			t.Fatalf("original file = %q, err = %v", got, err)
+		}
+		assertNoTempFiles(t, dir)
+	})
+	t.Run("dir sync error is reported", func(t *testing.T) {
+		syncFile, syncDir = origFile, func(string) error { return boom }
+		dir := t.TempDir()
+		err := AtomicWriteFile(filepath.Join(dir, "x.json"), []byte("new"))
+		if err == nil || !strings.HasPrefix(err.Error(), "syncing directory:") || !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want wrapped syncing directory error", err)
+		}
+		assertNoTempFiles(t, dir)
+	})
+}
+
+func TestSyncDir(t *testing.T) {
+	if err := syncDir(t.TempDir()); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncDir(filepath.Join(t.TempDir(), "missing")); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("err = %v, want not exist", err)
+	}
+}

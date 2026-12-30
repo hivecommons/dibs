@@ -35,7 +35,12 @@ Every file must match, except two that the running pod rewrites often and
 that may differ between the two passes: `repo-news.json`, a derived cache, and
 `rate-limits.json`, the per-ideator rate-limit counters. Rerun if anything
 else differs. Writes are atomic (temp file then rename), so a copy
-taken while the pod is running is consistent per file. Keep copies outside
+taken while the pod is running is consistent per file. They are also fsynced
+(file before the rename, directory after it) before the client gets a reply,
+so an acknowledged write survives a node power loss. Releases before
+hivecommons/dibs#820 did not fsync: after a power loss or kernel panic on
+those, a file written just before it can be empty or truncated (see
+[Corrupt index.json](#corrupt-indexjson)). Keep copies outside
 the cluster, access-controlled (they contain private ideas), and never attach
 them to GitHub.
 
@@ -57,6 +62,7 @@ writable only for the restore), with writers stopped as in [Restore](#restore).
 |---|---|
 | `/readyz` 503, volume missing or read-only | Not a data loss yet. Fix the mount first ([incident-response.md](incident-response.md)). |
 | One idea or the index is corrupt or wrong | Restore only those files (below). |
+| Pod crash-loops and its log has `store: corrupt index` | Delete `ideas/index.json` ([below](#corrupt-indexjson)); startup rebuilds it from the idea files, no restore needed. |
 | Pod crash-loops and its log has `opening rate limit store: ratelimit: corrupt rate-limits.json` | Delete that file ([below](#corrupt-rate-limitsjson)); no restore needed. |
 | Many files missing or bad data written by a release | Roll back first ([release-rollback.md](release-rollback.md)), then restore. |
 
@@ -104,6 +110,23 @@ is that everyone starts with a full budget.
    ```
 
 3. Restart as in step 4 of [Restore](#restore), then go through
+   [Verify](#verify), which also resumes automatic rollouts.
+
+### Corrupt index.json
+
+Dibs refuses to start when it cannot parse `ideas/index.json`, for example a
+zero-length file after a power loss. The index holds nothing that is not also
+in the `ideas/<id>.json` files: when it is missing, startup rebuilds it from
+them. Ideas whose own file is also corrupt stay missing; restore those as in
+[Restore](#restore).
+
+1. Stop the pod as in step 1 of [Restore](#restore), and take a backup of the
+   volume as in step 2.
+2. Delete the index the same way as [rate-limits.json](#corrupt-rate-limitsjson),
+   with the pod named `dibs-rm-index` and the command
+   `["rm","-v","/data/ideas/index.json"]`.
+3. Restart as in step 4 of [Restore](#restore), check the startup logs for
+   `store reconcile skipped idea file` as in step 6, then go through
    [Verify](#verify), which also resumes automatic rollouts.
 
 ## Verify
