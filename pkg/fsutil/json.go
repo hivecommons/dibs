@@ -10,13 +10,16 @@ import (
 
 // Test hooks for fault injection; production code always uses the real calls.
 var (
-	syncFile = (*os.File).Sync
-	syncDir  = func(dir string) error {
+	writeFile = (*os.File).Write
+	closeFile = (*os.File).Close
+	syncFile  = (*os.File).Sync
+	dirSync   = (*os.File).Sync
+	syncDir   = func(dir string) error {
 		d, err := os.Open(dir)
 		if err != nil {
 			return err
 		}
-		if err := d.Sync(); err != nil {
+		if err := dirSync(d); err != nil {
 			d.Close()
 			return err
 		}
@@ -51,17 +54,17 @@ func AtomicWriteFile(path string, data []byte) error {
 		return fmt.Errorf("creating temp file: %w", err)
 	}
 	tmpName := tmp.Name()
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
+	if _, err := writeFile(tmp, data); err != nil {
+		closeFile(tmp)
 		os.Remove(tmpName)
 		return fmt.Errorf("writing temp file: %w", err)
 	}
 	if err := syncFile(tmp); err != nil {
-		tmp.Close()
+		closeFile(tmp)
 		os.Remove(tmpName)
 		return fmt.Errorf("syncing temp file: %w", err)
 	}
-	if err := tmp.Close(); err != nil {
+	if err := closeFile(tmp); err != nil {
 		os.Remove(tmpName)
 		return fmt.Errorf("closing temp file: %w", err)
 	}
