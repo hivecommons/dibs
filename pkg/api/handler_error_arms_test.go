@@ -73,6 +73,24 @@ func TestUpdateRepoRejectsBadInput(t *testing.T) {
 	}
 }
 
+// TestUpdateRepoPersistFailureIs500 pins the fourth handleUpdateRepo arm: a
+// registry error that is neither not-found, forbidden, nor a validation
+// failure — here a persist error naming the store's path — is a generic 500
+// whose body carries only the fixed message and request id, never the
+// filesystem detail (hivecommons/dibs#888).
+func TestUpdateRepoPersistFailureIs500(t *testing.T) {
+	a, mux := newAPIFixture(t)
+	persistErr := errors.New("registry: creating temp file: open /var/lib/dibs/repos.json123.tmp: permission denied")
+	a.Registry = &faultRegistry{RepoRegistry: a.Registry, applyErr: persistErr}
+
+	rec := do(t, mux, ident("alice"), "PUT", "/api/repos/kubestellar/dibs", `{"appetite":"small"}`)
+	want500(t, rec, "owner update persist")
+	if body := rec.Body.String(); strings.Contains(body, persistErr.Error()) ||
+		strings.Contains(body, "/var/lib/dibs") || strings.Contains(body, "permission denied") {
+		t.Fatalf("leaked internal error text: %s", body)
+	}
+}
+
 // TestHandleRepoQRRegistryFailure pins that a registry failure other than
 // not-found on the public QR route is a generic 500 and never leaks the
 // underlying error text into the (image) response.

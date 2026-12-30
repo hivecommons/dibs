@@ -220,7 +220,9 @@ func TestLoadSeedFileErrors(t *testing.T) {
 
 // TestOwnerMutationsSurfacePersistErrors: an owner edit or a pass that cannot
 // be written to disk returns the persist error instead of silently keeping
-// the in-memory change as the only copy.
+// the in-memory change as the only copy. The persist error must NOT be a
+// ValidationError: it is a server fault, and the API maps only validation
+// errors to 400 (hivecommons/dibs#888).
 func TestOwnerMutationsSurfacePersistErrors(t *testing.T) {
 	r, dir := newTestRegistry(t)
 	if err := r.Merge(sampleRepos()); err != nil {
@@ -235,6 +237,10 @@ func TestOwnerMutationsSurfacePersistErrors(t *testing.T) {
 	if rp != nil || err == nil || !strings.Contains(err.Error(), "creating temp file") {
 		t.Fatalf("ApplyOwnerUpdate = %+v, %v; want persist error", rp, err)
 	}
+	var ve *ValidationError
+	if errors.As(err, &ve) {
+		t.Fatalf("persist error is a ValidationError: %v", err)
+	}
 	if got, _ := r.Get("kubestellar/dibs"); got.AcceptingIdeas || len(got.Topics) != 0 || got.Appetite != "" {
 		t.Fatalf("failed owner update leaked into memory: %+v", got)
 	}
@@ -246,6 +252,42 @@ func TestOwnerMutationsSurfacePersistErrors(t *testing.T) {
 	}
 	if !errors.Is(r.AddPassedIdea("kubestellar/dibs", "mallory", "idea-1"), ErrForbidden) {
 		t.Fatal("non-owner pass must still be forbidden before any persist attempt")
+	}
+}
+
+// TestApplyOwnerUpdateValidationErrorsAreTyped pins that every rejected
+// owner update returns a *ValidationError (so the API can answer 400 with
+// the message), while not-found and forbidden keep their sentinel errors.
+func TestApplyOwnerUpdateValidationErrorsAreTyped(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	if err := r.Merge(sampleRepos()); err != nil {
+		t.Fatal(err)
+	}
+	tooMany := make([]string, MaxTopics+1)
+	for i := range tooMany {
+		tooMany[i] = "t"
+	}
+	longTopic := strings.Repeat("x", MaxTopicLen+1)
+	longAppetite := strings.Repeat("a", MaxAppetiteLen+1)
+	cases := []struct {
+		name string
+		upd  OwnerUpdate
+		want string
+	}{
+		{"too many topics", OwnerUpdate{Topics: &tooMany}, "more than"},
+		{"blank topic", OwnerUpdate{Topics: &[]string{"ok", "  "}}, "cannot be blank"},
+		{"long topic", OwnerUpdate{Topics: &[]string{longTopic}}, "topic exceeds"},
+		{"long appetite", OwnerUpdate{Appetite: &longAppetite}, "appetite exceeds"},
+	}
+	for _, tc := range cases {
+		rp, err := r.ApplyOwnerUpdate("kubestellar/dibs", "bob", tc.upd)
+		var ve *ValidationError
+		if rp != nil || !errors.As(err, &ve) {
+			t.Fatalf("%s: ApplyOwnerUpdate = %+v, %v; want *ValidationError", tc.name, rp, err)
+		}
+		if !strings.Contains(err.Error(), tc.want) || !strings.HasPrefix(err.Error(), "registry: ") {
+			t.Fatalf("%s: err = %v, want registry-prefixed message containing %q", tc.name, err, tc.want)
+		}
 	}
 }
 

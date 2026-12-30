@@ -857,13 +857,19 @@ func (a *API) handleUpdateRepo(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rp, err := a.Registry.ApplyOwnerUpdate(repoID, id.Username, upd)
+	var ve *registry.ValidationError
 	switch {
 	case errors.Is(err, registry.ErrNotFound):
 		writeError(w, http.StatusNotFound, "repo not found")
 	case errors.Is(err, registry.ErrForbidden):
 		writeError(w, http.StatusForbidden, "only the repo owner can edit its profile")
+	case errors.As(err, &ve):
+		writeError(w, http.StatusBadRequest, ve.Msg)
 	case err != nil:
-		writeError(w, http.StatusBadRequest, err.Error())
+		// A persist failure is a server fault, not a bad request: its error
+		// names the store's on-disk path, which stays in the log (via the
+		// request id) and out of the response body (#888).
+		internalError(w, r, err)
 	default:
 		writeJSON(w, http.StatusOK, rp)
 	}

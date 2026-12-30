@@ -105,6 +105,14 @@ var ErrNotFound = errors.New("registry: repo not found")
 // ErrForbidden is returned when a non-owner tries to edit a profile.
 var ErrForbidden = errors.New("registry: not the repo owner")
 
+// ValidationError describes a rejected owner update. It mirrors
+// store.ValidationError so the API can tell a bad request (owner input the
+// registry refused) from an internal failure (a persist error carrying the
+// store's on-disk path) and answer 400 only for the former.
+type ValidationError struct{ Msg string }
+
+func (e *ValidationError) Error() string { return "registry: " + e.Msg }
+
 // HubClient lists the hub's hive-managed repos.
 type HubClient interface {
 	ListRepos(ctx context.Context) ([]RepoProfile, error)
@@ -486,7 +494,9 @@ type OwnerUpdate struct {
 }
 
 // ApplyOwnerUpdate mutates owner-editable fields, enforcing that actor IS the
-// repo's owner. Returns ErrForbidden otherwise.
+// repo's owner. Returns ErrForbidden otherwise, ErrNotFound when the profile
+// is missing, and a *ValidationError when the update itself is out of bounds;
+// any other error is a persistence failure and must not reach a client.
 func (r *Registry) ApplyOwnerUpdate(repoID, actor string, upd OwnerUpdate) (*RepoProfile, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -499,19 +509,19 @@ func (r *Registry) ApplyOwnerUpdate(repoID, actor string, upd OwnerUpdate) (*Rep
 	}
 	if upd.Topics != nil {
 		if len(*upd.Topics) > MaxTopics {
-			return nil, fmt.Errorf("registry: more than %d topics", MaxTopics)
+			return nil, &ValidationError{fmt.Sprintf("more than %d topics", MaxTopics)}
 		}
 		for _, t := range *upd.Topics {
 			if strings.TrimSpace(t) == "" {
-				return nil, errors.New("registry: topics cannot be blank")
+				return nil, &ValidationError{"topics cannot be blank"}
 			}
 			if utf8.RuneCountInString(t) > MaxTopicLen {
-				return nil, fmt.Errorf("registry: topic exceeds %d characters", MaxTopicLen)
+				return nil, &ValidationError{fmt.Sprintf("topic exceeds %d characters", MaxTopicLen)}
 			}
 		}
 	}
 	if upd.Appetite != nil && utf8.RuneCountInString(*upd.Appetite) > MaxAppetiteLen {
-		return nil, fmt.Errorf("registry: appetite exceeds %d characters", MaxAppetiteLen)
+		return nil, &ValidationError{fmt.Sprintf("appetite exceeds %d characters", MaxAppetiteLen)}
 	}
 	prevAccepting, prevTopics, prevAppetite := rp.AcceptingIdeas, rp.Topics, rp.Appetite
 	if upd.AcceptingIdeas != nil {

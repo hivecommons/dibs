@@ -254,14 +254,23 @@ func TestDecidePassRegistryFailure(t *testing.T) {
 		`{"ideaID":"`+idea.ID+`","decision":"pass"}`), "pass")
 }
 
-// faultRegistry wraps a RepoRegistry: AddPassedIdea always fails, and Get
-// fails with getErr when set (nil keeps the real lookup).
+// faultRegistry wraps a RepoRegistry: AddPassedIdea always fails, Get fails
+// with getErr when set (nil keeps the real lookup), and ApplyOwnerUpdate
+// fails with applyErr when set (nil keeps the real mutation).
 type faultRegistry struct {
 	RepoRegistry
-	getErr error
+	getErr   error
+	applyErr error
 }
 
 func (r *faultRegistry) AddPassedIdea(repoID, actor, ideaID string) error { return errBoom }
+
+func (r *faultRegistry) ApplyOwnerUpdate(repoID, actor string, upd registry.OwnerUpdate) (*registry.RepoProfile, error) {
+	if r.applyErr != nil {
+		return nil, r.applyErr
+	}
+	return r.RepoRegistry.ApplyOwnerUpdate(repoID, actor, upd)
+}
 
 func (r *faultRegistry) Get(repoID string) (*registry.RepoProfile, error) {
 	if r.getErr != nil {
