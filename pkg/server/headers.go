@@ -14,9 +14,10 @@ import "net/http"
 // requests from the framed page. Nothing legitimately embeds Dibs; sign-in
 // opens the hub in a new tab.
 //
-// The policy is frame-ancestors only. index.html runs one inline script, so
-// a script-src policy would need a nonce or hash first and is a separate
-// change.
+// The policy is frame-ancestors only. The page's scripts and styles now load
+// from same-origin files (static/app.js, landing.js, app.css), but index.html
+// still carries inline style attributes, so a script-src/style-src policy is
+// a separate change.
 func securityHeaders(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		h := w.Header()

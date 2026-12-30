@@ -70,6 +70,10 @@ func routeGroup(base, path string) string {
 	switch p {
 	case "", "/":
 		return "ui"
+	case "/app.css", "/app.js", "/landing.js":
+		// The page's own script/style files: a separate group so "ui"
+		// stays one count per page load.
+		return "ui_asset"
 	case "/healthz":
 		return "healthz"
 	case "/readyz":

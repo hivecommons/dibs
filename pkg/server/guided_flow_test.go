@@ -1,7 +1,6 @@
 package server
 
 import (
-	"net/http"
 	"strings"
 	"testing"
 )
@@ -15,11 +14,7 @@ import (
 func TestGuidedFlowUIStrings(t *testing.T) {
 	h := newTestServer(t, "/")
 	for _, session := range []string{"", "alice-session"} {
-		rec := doJSON(t, h, "GET", "/", session, nil)
-		if rec.Code != http.StatusOK {
-			t.Fatalf("UI page (session=%q): %d", session, rec.Code)
-		}
-		body := rec.Body.String()
+		body := servedUI(t, h, "/", session)
 		for _, want := range []string{
 			// 1. the ever-present primary CTA + signed-out interstitial
 			`id="nav-list-cta"`,

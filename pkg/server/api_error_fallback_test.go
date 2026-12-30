@@ -12,13 +12,13 @@ import (
 // 404/405 before the 'HTTP ' + r.status fallback can run (#586).
 func TestUIAPIHelpersFallBackToHTTPStatus(t *testing.T) {
 	h := newTestServer(t, "/")
-	rec := doJSON(t, h, "GET", "/", "", nil)
+	rec := doJSON(t, h, "GET", "/app.js", "", nil)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("UI page: %d", rec.Code)
+		t.Fatalf("app.js: %d", rec.Code)
 	}
 	body := rec.Body.String()
 	if !strings.Contains(body, "function parseResponse(r)") {
-		t.Error("UI page missing parseResponse helper")
+		t.Error("app.js missing parseResponse helper")
 	}
 	if strings.Contains(body, "return r.json().then(") {
 		t.Error("UI helpers must not call r.json() unconditionally (#586)")

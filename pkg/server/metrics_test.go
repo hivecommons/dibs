@@ -16,6 +16,10 @@ func TestRouteGroupBounded(t *testing.T) {
 		base, path, want string
 	}{
 		{"", "/", "ui"},
+		{"", "/app.js", "ui_asset"},
+		{"", "/app.css", "ui_asset"},
+		{"", "/landing.js", "ui_asset"},
+		{"/ideas", "/ideas/app.js", "ui_asset"},
 		{"", "/healthz", "healthz"},
 		{"", "/readyz", "readyz"},
 		{"", "/mcp", "mcp"},

@@ -4,17 +4,21 @@
 // Every route lives under a base path (DIBS_BASE_PATH, default "/") —
 // Dibs is served at its own subdomain, dibs.hivecommons.dev, so the default
 // is the root; a prefix (e.g. "/ideas") remains fully supported for
-// path-based reverse-proxy deployments. The UI only uses RELATIVE URLs so it
-// needs no base-path templating.
+// path-based reverse-proxy deployments. The UI (static/index.html, which loads
+// static/app.css, app.js and landing.js) only uses RELATIVE URLs so it needs
+// no base-path templating.
 package server
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"embed"
+	"encoding/hex"
 	"html/template"
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/hivecommons/dibs/pkg/api"
 	"github.com/hivecommons/dibs/pkg/auth"
@@ -28,8 +32,17 @@ import (
 // the root, because Dibs lives on its own subdomain (dibs.hivecommons.dev).
 const DefaultBasePath = "/"
 
-//go:embed static/index.html
+//go:embed static
 var staticFS embed.FS
+
+// uiAssets are the files index.html loads by relative URL (app.css, app.js,
+// landing.js), served at {base}/<name> with the Content-Type to send. They are
+// public like the page itself: logged-out visitors get the landing too.
+var uiAssets = map[string]string{
+	"app.css":    "text/css; charset=utf-8",
+	"app.js":     "text/javascript; charset=utf-8",
+	"landing.js": "text/javascript; charset=utf-8",
+}
 
 // Config assembles a server.
 type Config struct {
@@ -56,6 +69,25 @@ func NormalizeBasePath(p string) string {
 		p = "/" + p
 	}
 	return strings.TrimRight(p, "/")
+}
+
+// assetHandler serves one embedded UI asset. The URL is not versioned, so the
+// browser must revalidate on every load (no-cache) to never pair a new page
+// with a stale script; the content-hash ETag makes that revalidation a 304.
+func assetHandler(name, ctype string) http.Handler {
+	body, err := staticFS.ReadFile("static/" + name)
+	if err != nil {
+		panic("server: embedded " + name + " missing: " + err.Error())
+	}
+	sum := sha256.Sum256(body)
+	etag := `"` + hex.EncodeToString(sum[:16]) + `"`
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Type", ctype)
+		h.Set("Cache-Control", "no-cache")
+		h.Set("ETag", etag)
+		http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
+	})
 }
 
 // New builds the full handler.
@@ -93,6 +125,9 @@ func New(cfg Config) http.Handler {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_, _ = w.Write(indexHTML)
 	})
+	for name, ctype := range uiAssets {
+		root.Handle("GET "+base+"/"+name, assetHandler(name, ctype))
+	}
 	// The credit wall is the public proof-of-flywheel: settled ideas only,
 	// facts already public via the credited GitHub issue.
 	root.HandleFunc("GET "+base+"/api/credits", dibsAPI.HandleCredits)

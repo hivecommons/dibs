@@ -10,47 +10,23 @@ import (
 	"testing"
 )
 
-// uiJSFunc returns the source of the top-level `function <name>(` block in the
-// inline script of the served index.html, for execution under node.
-func uiJSFunc(t *testing.T, html, name string) string {
-	t.Helper()
-	start := strings.Index(html, "function "+name+"(")
-	if start < 0 {
-		t.Fatalf("function %s not found in UI page", name)
-	}
-	open := strings.Index(html[start:], "{")
-	if open < 0 {
-		t.Fatalf("function %s has no body", name)
-	}
-	depth := 0
-	for i := start + open; i < len(html); i++ {
-		switch html[i] {
-		case '{':
-			depth++
-		case '}':
-			depth--
-			if depth == 0 {
-				return html[start : i+1]
-			}
-		}
-	}
-	t.Fatalf("function %s has unbalanced braces", name)
-	return ""
-}
-
-// runUIJS executes script with node and returns stdout. It skips the test when
-// node is not on PATH.
+// runUIJS loads the web UI's real script, static/app.js, under node with a
+// stand-in browser (testdata/uihost.js) and evaluates script inside the app's
+// closure: the test calls the app's own functions, and stubs a helper or sets
+// state by assignment (`api = function () {...}`, `recordBlobs = [...]`),
+// never by declaration (declarations stay local to the test script). It
+// returns stdout, and skips the test when node is not on PATH.
 func runUIJS(t *testing.T, script string) string {
 	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not on PATH")
 	}
-	f := filepath.Join(t.TempDir(), "ui.js")
+	f := filepath.Join(t.TempDir(), "test.js")
 	if err := os.WriteFile(f, []byte(script), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(node, f).CombinedOutput()
+	out, err := exec.Command(node, filepath.Join("testdata", "uihost.js"), filepath.Join("static", "app.js"), f).CombinedOutput()
 	if err != nil {
 		t.Fatalf("node: %v\n%s", err, out)
 	}
@@ -58,10 +34,6 @@ func runUIJS(t *testing.T, script string) string {
 }
 
 func TestUIParseResponseBehaviour(t *testing.T) {
-	h := newTestServer(t, "/")
-	rec := doJSON(t, h, "GET", "/", "", nil)
-	fn := uiJSFunc(t, rec.Body.String(), "parseResponse")
-
 	cases := []struct {
 		name   string
 		status int
@@ -79,7 +51,7 @@ func TestUIParseResponseBehaviour(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			bodyJSON, _ := json.Marshal(tc.body)
-			script := fn + `
+			script := `
 var r = {ok: ` + map[bool]string{true: "true", false: "false"}[tc.status < 400] + `, status: ` + itoa(tc.status) + `, text: function () { return Promise.resolve(` + string(bodyJSON) + `); }};
 parseResponse(r).then(
   function (v) { console.log(JSON.stringify({ok: true, v: JSON.stringify(v)})); },
@@ -111,10 +83,7 @@ func itoa(n int) string {
 }
 
 func TestUIAudioFileInfoMatchesRecorderMime(t *testing.T) {
-	h := newTestServer(t, "/")
-	rec := doJSON(t, h, "GET", "/", "", nil)
-	fn := uiJSFunc(t, rec.Body.String(), "audioFileInfo")
-	script := fn + `
+	script := `
 var cases = ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/mp4', 'AUDIO/MP4;codecs=mp4a.40.2', 'video/mp4', ''];
 console.log(JSON.stringify(cases.map(audioFileInfo)));
 `
@@ -132,15 +101,19 @@ console.log(JSON.stringify(cases.map(audioFileInfo)));
 
 func TestUIRecordLevelIsRMSAndLightsSegments(t *testing.T) {
 	h := newTestServer(t, "/")
-	rec := doJSON(t, h, "GET", "/", "", nil)
-	body := rec.Body.String()
-	for _, want := range []string{`id="intake-level"`, `id="intake-level-num"`, "createAnalyser", "requestAnimationFrame(tick)", "cancelAnimationFrame(recordMeterFrame)"} {
-		if !strings.Contains(body, want) {
+	page := doJSON(t, h, "GET", "/", "", nil).Body.String()
+	for _, want := range []string{`id="intake-level"`, `id="intake-level-num"`} {
+		if !strings.Contains(page, want) {
 			t.Errorf("UI page missing %q", want)
 		}
 	}
-	script := `var RECORD_LEVEL_BYTE_MID = 128, RECORD_LEVEL_GAIN = 3, RECORD_LEVEL_SEGMENTS = 5;
-` + uiJSFunc(t, body, "recordLevel") + "\n" + uiJSFunc(t, body, "recordLevelSegments") + `
+	js := doJSON(t, h, "GET", "/app.js", "", nil).Body.String()
+	for _, want := range []string{"createAnalyser", "requestAnimationFrame(tick)", "cancelAnimationFrame(recordMeterFrame)"} {
+		if !strings.Contains(js, want) {
+			t.Errorf("app.js missing %q", want)
+		}
+	}
+	script := `
 var silent = new Uint8Array(64).fill(128);
 var square = new Uint8Array(64); for (var i = 0; i < 64; i++) square[i] = i % 2 ? 128 + 13 : 128 - 13;
 var loud = new Uint8Array(64); for (var j = 0; j < 64; j++) loud[j] = j % 2 ? 255 : 0;
@@ -165,13 +138,13 @@ console.log(JSON.stringify([recordLevel(silent), Math.round(recordLevel(square) 
 func TestUIFailedRecordingCanBeSaved(t *testing.T) {
 	h := newTestServer(t, "/")
 	page := doJSON(t, h, "GET", "/", "", nil).Body.String()
-	// .pill sets display, which beats the hidden attribute without its own rule.
-	for _, want := range []string{`id="intake-save" hidden`, "#intake-save[hidden] { display: none; }"} {
-		if !strings.Contains(page, want) {
-			t.Fatalf("UI page missing %q", want)
-		}
+	if !strings.Contains(page, `id="intake-save" hidden`) {
+		t.Fatalf("UI page missing the hidden intake-save link")
 	}
-	fns := uiJSFunc(t, page, "audioFileInfo") + "\n" + uiJSFunc(t, page, "offerRecording") + "\n" + uiJSFunc(t, page, "finishRecording")
+	// .pill sets display, which beats the hidden attribute without its own rule.
+	if css := doJSON(t, h, "GET", "/app.css", "", nil).Body.String(); !strings.Contains(css, "#intake-save[hidden] { display: none; }") {
+		t.Fatalf("app.css missing the #intake-save[hidden] rule")
+	}
 	cases := []struct {
 		name         string
 		uploadFailed bool
@@ -187,16 +160,16 @@ func TestUIFailedRecordingCanBeSaved(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			script := fns + `
+			script := `
 var els = {}, saved = null;
-function $(id) { return els[id] = els[id] || { hidden: true, href: '' }; }
+$ = function (id) { return els[id] = els[id] || { hidden: true, href: '' }; };
 URL.createObjectURL = function (b) { saved = b; return 'blob:x'; };
-function setIntakeStatus(m) { $('status').text = m; }
-function appendIntakeText() { setIntakeStatus('added'); }
+setIntakeStatus = function (m) { $('status').text = m; };
+appendIntakeText = function () { setIntakeStatus('added'); };
 function answer() { return ` + map[bool]string{true: "Promise.reject(new Error('limit reached'))", false: "Promise.resolve({text: 'hi'})"}[tc.refused] + `; }
-var api = answer, apiForm = answer, fetch = function () { return Promise.resolve(); };
-var recordMime = 'audio/ogg;codecs=opus', recordSession = 's', recordBlobs = ` + tc.blobs + `;
-var recordUploadFailed = ` + map[bool]string{true: "true", false: "false"}[tc.uploadFailed] + `, recordUploadChain = Promise.resolve();
+api = answer; apiForm = answer; fetch = function () { return Promise.resolve(); };
+recordMime = 'audio/ogg;codecs=opus'; recordSession = 's'; recordBlobs = ` + tc.blobs + `;
+recordUploadFailed = ` + map[bool]string{true: "true", false: "false"}[tc.uploadFailed] + `; recordUploadChain = Promise.resolve();
 finishRecording();
 setTimeout(async function () {
   var a = $('intake-save');
@@ -229,10 +202,6 @@ setTimeout(async function () {
 // panel — all of those 400 until an admin approves — while an approved (or
 // legacy state-less) idea keeps the immediate match flow.
 func TestUIWizardModerationGate(t *testing.T) {
-	h := newTestServer(t, "/")
-	rec := doJSON(t, h, "GET", "/", "", nil)
-	body := rec.Body.String()
-
 	run := func(ideaJSON string) map[string]any {
 		t.Helper()
 		script := `
@@ -243,21 +212,16 @@ function fakeEl(id) {
     appendChild: function (c) { this.kids.push(c); return c; }};
   return els[id];
 }
-var $ = fakeEl;
-var document = {createElement: function (tag) { return {tag: tag, textContent: '', className: ''}; }};
-function setWizStep(n) { calls.push('step' + n); }
-function symChip(s) { return '$' + s + ' '; }
-function esc(s) { return String(s).replace(/&/g, '&amp;'); }
-function showErr(m) { calls.push('err:' + m); }
-var listingTargetRepo = null;
-function renderWizMatches() { calls.push('renderWizMatches'); }
-var moderationLabels = { pending: 'awaiting review', flagged: 'flagged', rejected: 'rejected' };
+$ = fakeEl;
+document.createElement = function (tag) { return {tag: tag, textContent: '', className: ''}; };
+setWizStep = function (n) { calls.push('step' + n); };
+symChip = function (s) { return '$' + s + ' '; };
+showErr = function (m) { calls.push('err:' + m); };
+listingTargetRepo = null;
+renderWizMatches = function () { calls.push('renderWizMatches'); };
 var IDEA = ` + ideaJSON + `;
-function saveIdea() { return Promise.resolve(IDEA); }
-function api(method, path) { calls.push(method + ' ' + path); return Promise.resolve({matches: [], cncf: []}); }
-` + uiJSFunc(t, body, "moderationReason") + "\n" +
-			uiJSFunc(t, body, "renderWizPending") + "\n" +
-			uiJSFunc(t, body, "goWizMatch") + `
+saveIdea = function () { return Promise.resolve(IDEA); };
+api = function (method, path) { calls.push(method + ' ' + path); return Promise.resolve({matches: [], cncf: []}); };
 goWizMatch();
 setTimeout(function () {
   console.log(JSON.stringify({

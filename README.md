@@ -191,7 +191,8 @@ and stability levels, see the [credit-wall consumer API](docs/credit-wall-api.md
 ### Privacy
 
 The web UI (`GET /`) loads **no third-party analytics or tracking** — it
-ships no external scripts at all, so nothing is sent to Google Analytics or
+ships no third-party scripts at all (its script and style files are served
+by Dibs itself, next to the page), so nothing is sent to Google Analytics or
 any other client-side analytics platform, and no consent banner is needed.
 Usage is measured server-side only: Prometheus metrics on the internal
 listener (e.g. `dibs_http_requests_total{route_group="ui"}`), whose labels

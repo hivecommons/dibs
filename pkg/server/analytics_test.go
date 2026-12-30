@@ -21,8 +21,10 @@ func TestUIPageShipsNoThirdPartyAnalytics(t *testing.T) {
 	}
 	page := rec.Body.String()
 
+	// The scripts the page loads are checked too, not only the page.
+	ui := servedUI(t, h, "/", "")
 	for _, banned := range []string{"googletagmanager.com", "google-analytics.com", "gtag("} {
-		if strings.Contains(page, banned) {
+		if strings.Contains(ui, banned) {
 			t.Errorf("UI page references %q — client-side tracking is not allowed", banned)
 		}
 	}

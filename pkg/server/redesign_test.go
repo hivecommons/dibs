@@ -75,11 +75,7 @@ func TestTerminalHomeForEveryone(t *testing.T) {
 // exclamation-point enthusiasm.
 func TestEmojiStripSerious(t *testing.T) {
 	h := newTestServer(t, "/")
-	rec := doJSON(t, h, "GET", "/", "", nil)
-	if rec.Code != http.StatusOK {
-		t.Fatalf("UI page: %d", rec.Code)
-	}
-	body := rec.Body.String()
+	body := servedUI(t, h, "/", "")
 	for _, banned := range []string{
 		"🔥", "💼", "🌍", "🐝", "📊", "🏦", "🎯", "🚀", "💌", "📬",
 		"🤔", "🏛️", "📈", "🔭", "🔔", "🌐", "🔒", "💜", "🕳️", "🎉",
