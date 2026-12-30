@@ -44,11 +44,16 @@ public.
 Every implemented idea traces back to its ideator: the GitHub issue credits
 the idea's author, the resulting work carries that provenance, and the public
 **credit wall** (`/api/credits`, "Credit wall" in the UI) lists every ideator
-with a settled idea: a GitHub issue URL has been recorded. This credits the
-proposal, not proof that its implementation shipped or its issue was closed.
-Settled ideas appear regardless of their visibility setting: settling a private
-idea makes its credit facts (author, title/TLDR, target, issue URL, and time)
-public, but not its body or private detail endpoint.
+with a settled idea that is also moderation-approved: a GitHub issue URL has
+been recorded. This credits the proposal, not proof that its implementation
+shipped or its issue was closed. Settled ideas appear regardless of their
+visibility setting: settling a private idea makes its credit facts (author,
+title/TLDR, target, issue URL, and time) public, but not its body or private
+detail endpoint. Moderation still gates the wall after settlement: an admin
+can flag or reject a settled idea, which removes it from the wall (and the
+leaderboard) until it is reapproved, while the already-filed GitHub issue is
+never revoked. See [credit-wall eligibility](docs/credit-wall-api.md#eligibility-and-the-public-wall)
+for the full rule.
 
 ## Try Dibs in your browser
 
@@ -69,10 +74,13 @@ surface; posting needs a Hive Hub sign-in and filing the issue needs a GitHub ac
 4. Open the prefilled GitHub issue, review it, and file it yourself.
 5. Confirm the resulting issue URL in Dibs. This step is **settlement**:
    it records the handoff, not completion of the proposed work. Confirming also
-   publishes the credit facts above, even for an idea marked private.
+   publishes the credit facts above, even for an idea marked private — as long
+   as the idea stays approved: a flagged or rejected idea leaves the wall until
+   reapproved, though its filed GitHub issue is never revoked.
 
 Non-Hive GitHub targets can skip the receiving-project acceptance step.
-For settlement and privacy details, see the [consumer API](docs/credit-wall-api.md).
+For settlement, wall-eligibility, and privacy details, see the
+[consumer API](docs/credit-wall-api.md).
 To submit from a coding agent instead, see [MCP setup](#submit-ideas-from-your-agent).
 
 ## Maintainer and developer reference
