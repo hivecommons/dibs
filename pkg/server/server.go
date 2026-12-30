@@ -121,7 +121,8 @@ func New(cfg Config) http.Handler {
 	})
 	// /readyz is the readiness check: it verifies the store's data
 	// directory — the dependency every API call needs to serve traffic —
-	// is actually accessible and writable before the pod is added to the
+	// is actually accessible and writable, and that the store is not
+	// degraded by a failed rollback, before the pod is added to the
 	// service endpoints.
 	root.HandleFunc("GET "+base+"/readyz", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")

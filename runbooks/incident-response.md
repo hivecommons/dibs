@@ -11,9 +11,12 @@ is not yet known. If a recent merge is the obvious cause, go straight to
 3. Probe both endpoints (see `pkg/server/server.go`):
    - `curl -fsS <base>/healthz`: process is alive; reports `version`.
    - `curl -fsS <base>/readyz`: 503 means the store's data directory is not
-     accessible and writable, so the pod is not serving traffic.
+     accessible and writable, or the store is degraded by a failed rollback
+     ([section 13](#13-store-rollback-alert)), so the pod is not serving
+     traffic.
 4. Read the logs: `kubectl -n dibs logs deploy/dibs --since=30m`.
-   - `readyz store ping failed` lines carry the filesystem error in `err`.
+   - `readyz store ping failed` lines carry the cause in `err`: a filesystem
+     error, or `store: degraded until restart: ...` after a failed rollback.
    - `metrics http` JSON lines (`method`, `route`, `status`=5xx, `count`, `avg_ms`) are
      flushed periodically and show which route groups are failing or slow.
    - `api internal error` and `intake internal error` lines carry the cause of
@@ -41,6 +44,7 @@ is not yet known. If a recent merge is the obvious cause, go straight to
 |---|---|---|
 | `DibsDown` firing (no successful scrape) | no pods running, pods crash-looping, or the metrics port/ServiceMonitor is broken | `kubectl -n dibs get pods -l app=dibs`; if pods are Ready, check the `dibs` Service `metrics` port and the ServiceMonitor target. |
 | `/readyz` 503, pod not Ready | data volume unavailable or read-only | Check the `dibs-data-rwx` PVC and mount (`kubectl -n dibs describe pod`, `kubectl -n dibs get pvc`). Do not delete the PVC. |
+| `/readyz` 503, and the `readyz store ping failed` `err` starts with `store: degraded until restart` | a rollback after a failed index write also failed, so memory and disk have diverged; the volume may be healthy again | Follow [section 13](#13-store-rollback-alert): fix the volume if it is still faulting, then restart. `/readyz` does not recover without a restart. |
 | Write routes return 5xx while reads succeed, or the `readyz store ping failed` `err` reads `no space left on device` / `disk quota exceeded` | data volume full | Follow [section 8](#8-data-volume-full). |
 | Creating, uploading, refining or editing ideas returns 503 while reads succeed, with `rate limit store failed` in the logs | `rate-limits.json` cannot be written, so metered work is refused | Read the line's `err`. `no space left on device` or `disk quota exceeded`: follow [section 8](#8-data-volume-full). Otherwise check the ownership (65532:65532) and mode of `/data` and the mount. |
 | Errors began right after a rollout | bad release | Follow [release-rollback.md](release-rollback.md). |
@@ -402,7 +406,8 @@ disk.
    disk kept the change the client was told failed. A create whose undo
    failed resurfaces after the restart (reconcile adopts the orphaned
    file); a delete whose undo failed completes at the restart (reconcile
-   prunes the index row whose file is gone). Until then, `Get` answers from
+   prunes the index row whose file is gone); an update whose undo failed
+   keeps the new content. Until then, `Get` answers from
    the divergent pair: `ErrNotFound` for the "failed" create, or the new
    content for the "failed" update.
 3. Typical cause is the data volume — work
@@ -411,4 +416,4 @@ disk.
 4. Recovery is a restart: `kubectl -n dibs rollout restart deploy/dibs`.
    Startup reconcile clears the degraded state. Afterwards check the ideas
    from step 2: a create the client retried may have left a duplicate, and
-   a delete the client was told failed is now permanent.
+   an update or delete the client was told failed is now permanent.

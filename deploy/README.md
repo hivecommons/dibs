@@ -386,8 +386,9 @@ kubectl -n dibs create secret generic dibs-secrets \
   can overlap the old and new pods — rollouts are zero-downtime.
 - Health/readiness: `GET /healthz` is a liveness-only check (process is up)
   returning `{"status":"ok","version":"<git sha>"}`. `GET /readyz` additionally
-  verifies the `/data` store directory is accessible and writable, returning
-  503 if not — this is what the readiness probe uses, so a pod is never
+  verifies the `/data` store directory is accessible and writable, and that
+  the store is not degraded by a failed rollback (which only a restart
+  clears), returning 503 if not — this is what the readiness probe uses, so a pod is never
   routed traffic before (or after) its store dependency is usable.
 
 ## Metrics and alerts (optional)

@@ -172,7 +172,7 @@ hub-cookie prerequisites.
 | `GET /api/repos/{org}/{repo}/news` | Repo news feed |
 | `GET /api/repos/{org}/{repo}/qr.png` | Repo QR code |
 | `GET /healthz` | Liveness check + embedded git version |
-| `GET /readyz` | Readiness check — verifies the data store is accessible/writable |
+| `GET /readyz` | Readiness check — verifies the data store is accessible/writable and not degraded by a failed rollback |
 
 Everything else requires a hive hub session; signed-in ideators additionally
 get `GET /api/me/stats` (ideas posted / offered / accepted / settled).

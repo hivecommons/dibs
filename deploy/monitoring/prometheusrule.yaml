@@ -38,7 +38,7 @@ spec:
             severity: critical
           annotations:
             runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#2-decide
-            summary: Dibs /readyz is failing; the store data directory is not usable.
+            summary: Dibs /readyz is failing; the store data directory is not usable, or the store is degraded until a restart.
         - alert: DibsDown
           expr: absent(up{namespace="dibs",job="dibs"} == 1)
           for: 5m
