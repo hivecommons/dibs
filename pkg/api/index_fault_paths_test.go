@@ -24,25 +24,16 @@ func (s stubHistory) Get(string) (history.RepoHistory, bool) { return s.h, s.ok 
 // store error on the public, unauthenticated market surfaces (board,
 // ticker, stats, credits, leaderboard) and the per-ideator stats route
 // surfaces as a generic 500 and never leaks the underlying error text.
-// The ticker is exercised three times so each of its three store reads
-// (ListPublic, ListSettled via marketIdeas, ListAll via repoTickers) is
-// the one that fails.
+// The board and the ticker each take a single store read (ListAll via
+// marketIdeas — the public/settled union and the repo tickers are derived
+// in memory from that one pass), so one failing read is the whole request.
 func TestStoreFailuresMapTo500_PublicMarketRoutes(t *testing.T) {
 	cases := []struct {
 		name, fail string
 		call       func(a *API, rec *httptest.ResponseRecorder)
 	}{
-		{"board/ListPublic", "ListPublic", func(a *API, rec *httptest.ResponseRecorder) {
+		{"board/ListAll", "ListAll", func(a *API, rec *httptest.ResponseRecorder) {
 			a.HandleBoard(rec, httptest.NewRequest("GET", "/api/board", nil))
-		}},
-		{"board/ListSettled", "ListSettled", func(a *API, rec *httptest.ResponseRecorder) {
-			a.HandleBoard(rec, httptest.NewRequest("GET", "/api/board", nil))
-		}},
-		{"ticker/ListPublic", "ListPublic", func(a *API, rec *httptest.ResponseRecorder) {
-			a.HandleTicker(rec, httptest.NewRequest("GET", "/api/ticker", nil))
-		}},
-		{"ticker/ListSettled", "ListSettled", func(a *API, rec *httptest.ResponseRecorder) {
-			a.HandleTicker(rec, httptest.NewRequest("GET", "/api/ticker", nil))
 		}},
 		{"ticker/ListAll", "ListAll", func(a *API, rec *httptest.ResponseRecorder) {
 			a.HandleTicker(rec, httptest.NewRequest("GET", "/api/ticker", nil))

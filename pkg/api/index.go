@@ -296,13 +296,12 @@ func round1(f float64) float64 {
 }
 
 // repoTickers computes every registered repo's ticker, most active first
-// (ties: RepoID asc) so the chart can default to the busiest market.
-func (a *API) repoTickers() ([]RepoTicker, error) {
+// (ties: RepoID asc) so the chart can default to the busiest market. The
+// caller supplies the ideas the tickers are derived from, so a request
+// that needs both the tape entries and the repo tickers scans the store
+// once instead of once per derived view (hivecommons/dibs#892).
+func (a *API) repoTickers(ideas []*store.Idea) []RepoTicker {
 	repos := a.Registry.List(false)
-	ideas, err := a.Store.ListAll()
-	if err != nil {
-		return nil, err
-	}
 	syms := repoSymbols(repos)
 	now := timeNow()
 	out := make([]RepoTicker, 0, len(repos))
@@ -321,7 +320,7 @@ func (a *API) repoTickers() ([]RepoTicker, error) {
 		}
 		return out[i].RepoID < out[j].RepoID
 	})
-	return out, nil
+	return out
 }
 
 // HandleRepoIndex serves GET /api/repos/{org}/{repo}/index — the chart

@@ -76,22 +76,27 @@ const maxTickerEntries = 30
 // marketIdeas returns the ideas the public market surfaces may show:
 // every PUBLIC idea, plus SETTLED ideas of any visibility (their facts are
 // already public via the credited issue — the credit-wall rule).
+//
+// Single store pass: the public/settled union — previously ListPublic plus
+// ListSettled, two full directory scans — is derived in memory from one
+// ListAll (hivecommons/dibs#892), the same shape every other aggregate
+// over all ideas already uses. Suppressed ideas are filtered the same way
+// ListPublic/ListSettled filtered them, and a private unsettled idea never
+// reaches the output.
 func (a *API) marketIdeas() ([]*store.Idea, error) {
-	public, err := a.Store.ListPublic()
+	all, err := a.Store.ListAll()
 	if err != nil {
 		return nil, err
 	}
-	settled, err := a.Store.ListSettled()
-	if err != nil {
-		return nil, err
-	}
-	seen := map[string]bool{}
-	out := []*store.Idea{}
-	for _, idea := range append(public, settled...) {
-		if !seen[idea.ID] {
-			seen[idea.ID] = true
-			out = append(out, idea)
+	out := make([]*store.Idea, 0, len(all))
+	for _, idea := range all {
+		if !idea.ModerationApproved() {
+			continue
 		}
+		if idea.Visibility != store.VisibilityPublic && idea.Status != store.StatusSettled {
+			continue
+		}
+		out = append(out, idea)
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].UpdatedAt.After(out[j].UpdatedAt) })
 	return out, nil
@@ -140,17 +145,17 @@ func (a *API) HandleBoard(w http.ResponseWriter, r *http.Request) {
 // HandleTicker serves the tape: every listed repo's ticker (symbol, index
 // value, delta), plus each market idea's latest event, newest first
 // (public — see the privacy invariant at the top of this file).
+//
+// One store scan serves the whole response: the repo tickers are derived
+// from the same ideas slice the entries came from, instead of a second
+// full listing pass (hivecommons/dibs#892).
 func (a *API) HandleTicker(w http.ResponseWriter, r *http.Request) {
 	ideas, err := a.marketIdeas()
 	if err != nil {
 		internalError(w, r, err)
 		return
 	}
-	repos, err := a.repoTickers()
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
+	repos := a.repoTickers(ideas)
 	entries := []TickerEntry{}
 	for _, idea := range ideas {
 		if len(entries) >= maxTickerEntries {
