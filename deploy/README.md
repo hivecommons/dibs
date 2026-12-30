@@ -403,6 +403,7 @@ endpoint is not reachable from the public host. Metrics:
 `dibs_background_job_last_success_timestamp_seconds{job}`,
 `dibs_match_llm_calls_total{op,outcome}`,
 `dibs_intake_extraction_total{outcome}` (`ok`, `unparsable` for an unreadable document, `worker_error` for an extraction-worker failure),
+`dibs_intake_transcription_total{outcome}` (`ok`, `upstream_error` for the speech-to-text service answering failure — an expired `DIBS_STT_KEY`, quota —, `transport_error` for failing to reach it, `unparsable` for a non-JSON 2xx body),
 `dibs_notifications_total{kind,outcome}`,
 `dibs_store_rollback_failures_total`,
 `dibs_rate_limited_total{operation}`,

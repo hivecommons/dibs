@@ -2,8 +2,10 @@ package intake
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -91,5 +93,43 @@ func TestTranscriptionUpstreamErrorLogsStatusForNonJSONBody(t *testing.T) {
 				return true
 			})
 		})
+	}
+}
+
+// TestTranscriptionUpstreamErrorRequestIDMatchesBody pins the correlation
+// contract of hivecommons/dibs#903: the 502 a failed transcription answers
+// with carries the request ID of its Warn line, as #873 did for the 500s,
+// so a user reporting the failure names exactly one log line.
+func TestTranscriptionUpstreamErrorRequestIDMatchesBody(t *testing.T) {
+	sttServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		w.Write([]byte(`{"error":{"message":"bad key"}}`))
+	})
+	logs := captureLogs(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/intake", HandleUpload)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, uploadRequest(t, "idea.wav", []byte(wavHeader)))
+	if rec.Code != http.StatusBadGateway {
+		t.Fatalf("status = %d, want 502; body %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if body["error"] != "audio transcription failed" {
+		t.Fatalf("body error = %q, want audio transcription failed", body["error"])
+	}
+	id := body["request_id"]
+	if id == "" {
+		t.Fatalf("body %s has no request_id", rec.Body.String())
+	}
+	r, ok := logs.find("intake transcription upstream error")
+	if !ok {
+		t.Fatalf("no upstream error record; got %+v", logs.records)
+	}
+	if logged := recordAttr(r, "req_id"); logged != id {
+		t.Fatalf("log req_id = %q, body request_id = %q, want equal", logged, id)
 	}
 }

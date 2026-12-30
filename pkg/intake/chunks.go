@@ -276,7 +276,7 @@ func HandleChunkFinish(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var ie *Error
 		if errors.As(err, &ie) {
-			writeError(w, ie.Status, ie.Msg)
+			writeTypedError(w, ie)
 		} else {
 			internalError(w, r, err)
 		}

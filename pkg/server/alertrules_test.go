@@ -173,6 +173,44 @@ func scrapeAllFamilies(t *testing.T) exposition {
 	}
 	intake.SetExtractWorker("")
 
+	// Audio transcription outcomes: ok (the STT answers a transcript),
+	// upstream_error (the STT answers non-2xx — an expired key or quota),
+	// transport_error (the STT is unreachable) and unparsable (a 2xx body
+	// that is not JSON).
+	stt := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"text": "alert contract"})
+	}))
+	t.Cleanup(stt.Close)
+	t.Setenv("DIBS_STT_URL", stt.URL)
+	t.Setenv("DIBS_STT_KEY", "")
+	if _, err := intake.TranscribeWithContext(context.Background(), "idea.wav", "audio/wav", []byte("alert contract")); err != nil {
+		t.Fatalf("transcription ok sample: %v", err)
+	}
+	sttErr := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = w.Write([]byte(`{"error":{"message":"bad key"}}`))
+	}))
+	t.Cleanup(sttErr.Close)
+	t.Setenv("DIBS_STT_URL", sttErr.URL)
+	if _, err := intake.TranscribeWithContext(context.Background(), "idea.wav", "audio/wav", []byte("alert contract")); err == nil {
+		t.Fatal("transcription upstream_error sample: want an error")
+	}
+	sttGone := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {}))
+	sttGoneURL := sttGone.URL
+	sttGone.Close()
+	t.Setenv("DIBS_STT_URL", sttGoneURL)
+	if _, err := intake.TranscribeWithContext(context.Background(), "idea.wav", "audio/wav", []byte("alert contract")); err == nil {
+		t.Fatal("transcription transport_error sample: want an error")
+	}
+	sttRaw := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_, _ = w.Write([]byte("not json"))
+	}))
+	t.Cleanup(sttRaw.Close)
+	t.Setenv("DIBS_STT_URL", sttRaw.URL)
+	if _, err := intake.TranscribeWithContext(context.Background(), "idea.wav", "audio/wav", []byte("alert contract")); err == nil {
+		t.Fatal("transcription unparsable sample: want an error")
+	}
+
 	rr := httptest.NewRecorder()
 	MetricsHandler(ModerationMetrics(st)).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 	if rr.Code != http.StatusOK {

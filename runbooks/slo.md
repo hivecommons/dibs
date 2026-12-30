@@ -51,6 +51,11 @@ extraction outcomes: `dibs_intake_extraction_total{outcome}` — `ok`,
 `unparsable` (the uploaded document, answered 400) and `worker_error` (the
 extraction worker itself; see
 [incident-response.md section 11](incident-response.md#11-intake-extraction-failures)).
+Intake transcription outcomes: `dibs_intake_transcription_total{outcome}` —
+`ok`, `upstream_error` (the speech-to-text service refusing or failing every
+request, answered 502), `transport_error` (failing to reach it) and
+`unparsable` (a non-JSON 2xx body); see
+[incident-response.md section 14](incident-response.md#14-intake-transcription-failures).
 Notification delivery: `dibs_notifications_total{kind,outcome}` — any
 `outcome="error"` increase is a notification a recipient never received.
 Store durability: `dibs_store_rollback_failures_total` — any increase means

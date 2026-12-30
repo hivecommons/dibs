@@ -36,7 +36,10 @@ is not yet known. If a recent merge is the obvious cause, go straight to
      `signal: killed` or a start error across many uploads points at the
      worker (memory budget, timeout or binary).
    - `intake transcription upstream error` lines carry the `status` the
-     speech-to-text service returned (401/403: check `DIBS_STT_KEY`).
+     speech-to-text service returned (401/403: check `DIBS_STT_KEY`) and a
+     random `req_id` that the 502 body echoed as `request_id` — a user
+     reporting the failed upload names that ID, and it matches exactly one
+     log line.
    - `admin rematch failed` lines (`idea_id`, `job_id`, `err`) record why a
      background admin rematch failed; it has already answered 202, so no 5xx
      is counted.
@@ -54,6 +57,7 @@ is not yet known. If a recent merge is the obvious cause, go straight to
 | Pod restarting | crash, OOM or a corrupt store file | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. If the log says `corrupt rate-limits.json`, follow [data-recovery.md](data-recovery.md#corrupt-rate-limitsjson). |
 | A new or edited idea is visible to its author only; no matching or offers | it is waiting for moderation review, or no admin is configured | Follow [section 10](#10-idea-moderation-queue). |
 | Document uploads all return 400 `could not extract text from document` while other routes work, and `DibsIntakeExtractionFailing` is firing (or `worker_error` climbs on `dibs_intake_extraction_total`) | the extraction worker is broken — timed out, killed on its memory budget, or a bad binary after a rollout | Follow [section 11](#11-intake-extraction-failures). |
+| Voice (audio) uploads all return 502 `audio transcription failed` while other routes work, and `DibsIntakeTranscriptionFailing` is firing (or `upstream_error` climbs on `dibs_intake_transcription_total`) | the speech-to-text upstream is failing every request — an expired `DIBS_STT_KEY` (401/403) or quota exhaustion (429) | Follow [section 14](#14-intake-transcription-failures). |
 | 4xx on authenticated routes only | auth or secret misconfiguration | Verify the deployed `dibs-secrets` Secret and `dibs-config` ConfigMap against `deploy/`. |
 | `kubectl drain` or an upgrade stuck on `Cannot evict pod as it would violate the pod's disruption budget` | a voluntary disruption of the single replica was attempted while it runs | Expected: the PodDisruptionBudget (`deploy/pdb.yaml`) is doing its job. Follow the drain procedure in [deploy/README.md](../deploy/README.md); do not delete the PDB to force it through. |
 
@@ -422,3 +426,39 @@ disk.
    Startup reconcile clears the degraded state. Afterwards check the ideas
    from step 2: a create the client retried may have left a duplicate, and
    an update or delete the client was told failed is now permanent.
+
+## 14. Intake transcription failures
+
+For `DibsIntakeTranscriptionFailing`. A failed speech-to-text transcription
+is answered 502 `audio transcription failed`, which on a low-volume audio
+path stays under `DibsHigh5xxRatio` (total 5xx above 0.5% of all traffic):
+an STT outage — an expired `DIBS_STT_KEY` answering 401 to every request,
+quota exhaustion answering 429, an upstream 5xx — takes voice intake fully
+down while `/readyz` stays `ok` and no other alert fires. The counter
+separates the causes: `outcome="upstream_error"` is the STT service
+refusing or failing (answered 502), `outcome="transport_error"` is failing
+to reach it at all — DNS, refused connection, the 5-minute `sttTimeout`
+budget expiring (answered 500 via the generic intake internal error, which
+already carries a `request_id`), and `outcome="unparsable"` is a 2xx body
+that is not JSON (a proxy page; also answered 500).
+
+1. Confirm the failure rate: `dibs_intake_transcription_total{outcome="upstream_error"}`
+   against the total for all outcomes, or in logs:
+   `kubectl -n dibs logs deploy/dibs --since=1h | grep '"intake transcription upstream error"'`.
+   Each line carries the `status` the STT returned and a `req_id` the 502
+   body echoed as `request_id` (see section 1), so a user report names
+   exactly one line. A `status` of 401/403 across every attempt means the
+   credential: check `DIBS_STT_KEY` in the deployed `dibs-secrets` Secret
+   against the STT provider. 429 means quota or rate limit at the provider.
+2. `transport_error` climbing instead means the URL or the network: check
+   `DIBS_STT_URL` in the deployed `dibs-secrets` Secret, then probe it from your
+   own machine (`curl -sS --max-time 5 -o /dev/null -w '%{http_code}\n' "$DIBS_STT_URL"`;
+   any HTTP answer — even 404 — proves reachability). The pod image is
+   distroless, so there is no shell to test from inside it.
+3. With no `DIBS_STT_URL` configured the audio path is disabled by design
+   (`POST /api/intake/config` reports `audio:false`) and nothing is
+   counted; a config regression looks like the endpoint answering 501, not
+   this alert.
+4. Users can still submit ideas as text or documents while voice intake is
+   down; there is no stopgap that restores transcription without the STT
+   credential or network being fixed.

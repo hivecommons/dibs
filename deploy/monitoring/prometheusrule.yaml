@@ -138,6 +138,25 @@ spec:
           annotations:
             runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#11-intake-extraction-failures
             summary: More than half of Dibs document extractions are failing in the extraction worker.
+        # Speech-to-text failures are answered 502 with a fixed message, so
+        # on a low-volume audio path they stay under DibsHigh5xxRatio (which
+        # needs total 5xx above 0.5% of all traffic): an expired DIBS_STT_KEY
+        # answering 401 to every request, or quota exhaustion answering 429,
+        # takes voice intake fully down while nothing else moves. Only this
+        # counter separates the upstream answering failure from the transport
+        # failing to reach it (which the 500s already log with a request ID);
+        # the minimum-volume guard keeps low traffic from paging.
+        - alert: DibsIntakeTranscriptionFailing
+          expr: |
+            sum(increase(dibs_intake_transcription_total{outcome="upstream_error"}[30m]))
+              / sum(increase(dibs_intake_transcription_total[30m])) > 0.5
+            and sum(increase(dibs_intake_transcription_total[30m])) >= 5
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#14-intake-transcription-failures
+            summary: More than half of Dibs audio transcriptions are failing at the speech-to-text upstream.
         - alert: DibsPodRestarting
           # Needs kube-state-metrics. Catches OOM kills and crash loops that
           # recover between scrapes, which DibsDown (absent up) does not see.

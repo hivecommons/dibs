@@ -88,9 +88,14 @@ type Response struct {
 	Truncated bool   `json:"truncated"`
 }
 
+// Error is a typed intake failure: it is answered with its own status and
+// message. RequestID, when set, is a fresh reqid.New() the failing site also
+// logged, so the error body a user reports names exactly one log line
+// (hivecommons/dibs#903, after #873 did the same for the 500s).
 type Error struct {
-	Status int
-	Msg    string
+	Status    int
+	Msg       string
+	RequestID string
 }
 
 func (e *Error) Error() string { return e.Msg }
@@ -145,7 +150,7 @@ func HandleUpload(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var ie *Error
 		if errors.As(err, &ie) {
-			writeError(w, ie.Status, ie.Msg)
+			writeTypedError(w, ie)
 		} else {
 			internalError(w, r, err)
 		}
@@ -243,26 +248,41 @@ func TranscribeWithContext(ctx context.Context, filename, contentType string, da
 	}
 	resp, err := (&http.Client{Timeout: sttTimeout}).Do(req)
 	if err != nil {
+		// A client that disconnects mid-transcription is not an outage
+		// (matching the extraction worker, which also skips canceled
+		// requests); everything else — DNS, refused connection, the
+		// sttTimeout budget expiring — is the transport failing.
+		if !errors.Is(err, context.Canceled) {
+			transcriptionStats.record(outcomeTranscribeTransportError)
+		}
 		return "", err
 	}
 	defer resp.Body.Close()
 	upstreamFailed := resp.StatusCode < 200 || resp.StatusCode >= 300
+	var reqID string
 	if upstreamFailed {
-		// Logged before the decode so a non-JSON error body (an HTML proxy
-		// page, plain text, empty) is still seen. Status only: the upstream
-		// body may echo the request.
-		slog.Warn("intake transcription upstream error", "status", resp.StatusCode)
+		// Counted and logged before the decode so a non-JSON error body (an
+		// HTML proxy page, plain text, empty) is still seen. Status only: the
+		// upstream body may echo the request. The request ID ties the Warn
+		// line to the 502 body (hivecommons/dibs#903), as #873 did for 500s.
+		transcriptionStats.record(outcomeTranscribeUpstreamError)
+		reqID = reqid.New()
+		slog.Warn("intake transcription upstream error", "status", resp.StatusCode, "req_id", reqID)
 	}
 	var out struct {
 		Text  string `json:"text"`
 		Error any    `json:"error"`
 	}
 	if err := json.NewDecoder(io.LimitReader(resp.Body, 1024*1024)).Decode(&out); err != nil {
+		if !upstreamFailed {
+			transcriptionStats.record(outcomeTranscribeUnparsable)
+		}
 		return "", err
 	}
 	if upstreamFailed {
-		return "", &Error{Status: http.StatusBadGateway, Msg: "audio transcription failed"}
+		return "", &Error{Status: http.StatusBadGateway, Msg: "audio transcription failed", RequestID: reqID}
 	}
+	transcriptionStats.record(outcomeTranscribeOK)
 	return out.Text, nil
 }
 
@@ -404,6 +424,18 @@ func writeJSON(w http.ResponseWriter, status int, v any) {
 
 func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+// writeTypedError answers an *Error, echoing its request ID in the body when
+// it has one, so a user report of the failure names exactly one log line
+// (hivecommons/dibs#903) — the same correlation internalError gives the 500s
+// (hivecommons/dibs#873).
+func writeTypedError(w http.ResponseWriter, ie *Error) {
+	if ie.RequestID != "" {
+		writeJSON(w, ie.Status, map[string]string{"error": ie.Msg, "request_id": ie.RequestID})
+		return
+	}
+	writeError(w, ie.Status, ie.Msg)
 }
 
 // internalError records why an intake handler failed — the underlying error

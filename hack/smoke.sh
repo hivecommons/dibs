@@ -184,6 +184,7 @@ metrics="$(curl -fsS --max-time 5 "http://127.0.0.1:${metrics_port}/metrics")" |
 grep -q '^# TYPE dibs_http_requests_total counter' <<<"$metrics" || fail "/metrics lacks dibs_http_requests_total"
 grep -q '^# TYPE dibs_http_request_duration_seconds histogram' <<<"$metrics" || fail "/metrics lacks dibs_http_request_duration_seconds"
 grep -q '^# TYPE dibs_intake_extraction_total counter' <<<"$metrics" || fail "/metrics lacks dibs_intake_extraction_total"
+grep -q '^# TYPE dibs_intake_transcription_total counter' <<<"$metrics" || fail "/metrics lacks dibs_intake_transcription_total"
 for series in \
   'route_group="healthz",status_class="2xx"' \
   'route_group="readyz",status_class="2xx"' \
