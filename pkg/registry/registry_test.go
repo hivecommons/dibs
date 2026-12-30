@@ -325,6 +325,34 @@ func TestOwnerUpdateBounds(t *testing.T) {
 
 func ptr[T any](v T) *T { return &v }
 
+// TestOwnerUpdateValidationErrorsAreTyped: each rejected owner input comes
+// back as a *ValidationError (so the HTTP layer can answer 400 from the type
+// alone), while its Error() keeps the "registry:" prefix the logs have
+// always shown. Persist failures stay untyped (TestOwnerMutationsSurfacePersistErrors).
+func TestOwnerUpdateValidationErrorsAreTyped(t *testing.T) {
+	r, _ := newTestRegistry(t)
+	if err := r.Merge(sampleRepos()); err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	cases := map[string]OwnerUpdate{
+		"too many topics": {Topics: ptr(make([]string, MaxTopics+1))},
+		"long topic":      {Topics: ptr([]string{strings.Repeat("x", MaxTopicLen+1)})},
+		"blank topic":     {Topics: ptr([]string{"ok", "  "})},
+		"long appetite":   {Appetite: ptr(strings.Repeat("x", MaxAppetiteLen+1))},
+	}
+	for name, upd := range cases {
+		_, err := r.ApplyOwnerUpdate("kubestellar/dibs", "bob", upd)
+		var ve *ValidationError
+		if !errors.As(err, &ve) {
+			t.Errorf("%s: err = %v, want *ValidationError", name, err)
+			continue
+		}
+		if ve.Msg == "" || !strings.HasPrefix(err.Error(), "registry: ") {
+			t.Errorf("%s: Error() = %q, want registry: prefix over Msg %q", name, err.Error(), ve.Msg)
+		}
+	}
+}
+
 func TestPersistenceAcrossReopen(t *testing.T) {
 	r, dir := newTestRegistry(t)
 	if err := r.Merge(sampleRepos()); err != nil {

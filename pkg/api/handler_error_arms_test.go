@@ -73,6 +73,24 @@ func TestUpdateRepoRejectsBadInput(t *testing.T) {
 	}
 }
 
+// TestUpdateRepoRegistryFailureIs500 pins that a registry failure other than
+// not-found, forbidden, or validation — a persist failure, whose error text
+// carries the store's on-disk path and OS detail — answers the generic 500
+// instead of echoing that text back as a 400 (hivecommons/dibs#888).
+func TestUpdateRepoRegistryFailureIs500(t *testing.T) {
+	a, mux := newAPIFixture(t)
+	a.Registry = &faultRegistry{RepoRegistry: a.Registry, updateErr: errBoom}
+
+	rec := do(t, mux, ident("alice"), "PUT", "/api/repos/kubestellar/dibs", `{"appetite":"x"}`)
+	want500(t, rec, "owner update persist failure")
+	if strings.Contains(rec.Body.String(), errBoom.Error()) {
+		t.Fatalf("leaked internal error text: %s", rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), "request_id") {
+		t.Fatalf("500 body must carry a request id: %s", rec.Body.String())
+	}
+}
+
 // TestHandleRepoQRRegistryFailure pins that a registry failure other than
 // not-found on the public QR route is a generic 500 and never leaks the
 // underlying error text into the (image) response.

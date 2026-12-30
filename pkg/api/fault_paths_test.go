@@ -255,10 +255,11 @@ func TestDecidePassRegistryFailure(t *testing.T) {
 }
 
 // faultRegistry wraps a RepoRegistry: AddPassedIdea always fails, and Get
-// fails with getErr when set (nil keeps the real lookup).
+// and ApplyOwnerUpdate fail with getErr / updateErr when set (nil keeps the
+// real behavior).
 type faultRegistry struct {
 	RepoRegistry
-	getErr error
+	getErr, updateErr error
 }
 
 func (r *faultRegistry) AddPassedIdea(repoID, actor, ideaID string) error { return errBoom }
@@ -268,6 +269,13 @@ func (r *faultRegistry) Get(repoID string) (*registry.RepoProfile, error) {
 		return nil, r.getErr
 	}
 	return r.RepoRegistry.Get(repoID)
+}
+
+func (r *faultRegistry) ApplyOwnerUpdate(repoID, actor string, upd registry.OwnerUpdate) (*registry.RepoProfile, error) {
+	if r.updateErr != nil {
+		return nil, r.updateErr
+	}
+	return r.RepoRegistry.ApplyOwnerUpdate(repoID, actor, upd)
 }
 
 // TestIdeaMatchesEngineFailures walks each engine failure in GET

@@ -105,6 +105,15 @@ var ErrNotFound = errors.New("registry: repo not found")
 // ErrForbidden is returned when a non-owner tries to edit a profile.
 var ErrForbidden = errors.New("registry: not the repo owner")
 
+// ValidationError describes an owner update rejected as bad input (blank or
+// oversized topics, oversized appetite). It mirrors store.ValidationError:
+// handlers can answer 400 with Msg, while every other ApplyOwnerUpdate
+// failure — a persist error carrying the store's on-disk path and OS
+// detail — stays on the internal-error path instead of reaching the client.
+type ValidationError struct{ Msg string }
+
+func (e *ValidationError) Error() string { return "registry: " + e.Msg }
+
 // HubClient lists the hub's hive-managed repos.
 type HubClient interface {
 	ListRepos(ctx context.Context) ([]RepoProfile, error)
@@ -499,19 +508,19 @@ func (r *Registry) ApplyOwnerUpdate(repoID, actor string, upd OwnerUpdate) (*Rep
 	}
 	if upd.Topics != nil {
 		if len(*upd.Topics) > MaxTopics {
-			return nil, fmt.Errorf("registry: more than %d topics", MaxTopics)
+			return nil, &ValidationError{Msg: fmt.Sprintf("more than %d topics", MaxTopics)}
 		}
 		for _, t := range *upd.Topics {
 			if strings.TrimSpace(t) == "" {
-				return nil, errors.New("registry: topics cannot be blank")
+				return nil, &ValidationError{Msg: "topics cannot be blank"}
 			}
 			if utf8.RuneCountInString(t) > MaxTopicLen {
-				return nil, fmt.Errorf("registry: topic exceeds %d characters", MaxTopicLen)
+				return nil, &ValidationError{Msg: fmt.Sprintf("topic exceeds %d characters", MaxTopicLen)}
 			}
 		}
 	}
 	if upd.Appetite != nil && utf8.RuneCountInString(*upd.Appetite) > MaxAppetiteLen {
-		return nil, fmt.Errorf("registry: appetite exceeds %d characters", MaxAppetiteLen)
+		return nil, &ValidationError{Msg: fmt.Sprintf("appetite exceeds %d characters", MaxAppetiteLen)}
 	}
 	prevAccepting, prevTopics, prevAppetite := rp.AcceptingIdeas, rp.Topics, rp.Appetite
 	if upd.AcceptingIdeas != nil {
