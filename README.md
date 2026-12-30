@@ -231,6 +231,22 @@ In Chrome/Edge: open DevTools → Application → Cookies →
 `https://hive.hivecommons.dev` (or `https://dibs.hivecommons.dev`) → copy the
 `hive_hub_user` value.
 
+#### `auth: not authenticated`
+
+If `submit_idea` or `list_my_ideas` fails with `auth: not authenticated` (in
+`dibs ingest plaud` / `dibs ingest wisprflow` logs it appears as
+`dibs: submit_idea: auth: not authenticated`), the request carried no
+`Authorization` header or the hub rejected the token. The usual cause is an
+expired `hive_hub_user` cookie value: it is a session credential, so it stops
+working when the hub session ends. To recover:
+
+1. Sign in again at `https://hive.hivecommons.dev`, then re-copy the new
+   `hive_hub_user` cookie value (steps above).
+2. Or use a fresh GitHub token (for example from `gh auth token`) for a
+   hub-registered account.
+3. Update the token in your MCP client config, or `export DIBS_TOKEN=...` for
+   the ingest pollers, and retry.
+
 ### Claude Code
 
 ```sh
