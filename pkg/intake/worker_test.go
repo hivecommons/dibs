@@ -91,6 +91,13 @@ func TestExtractWorkerRoundTrip(t *testing.T) {
 	}
 }
 
+// TestExtractWorkerEnvironment proves, with a single pair of worker execs,
+// that the child environment is scrubbed of secrets and runtime settings and
+// that only the upload-cap variables are forwarded and parsed there. Each
+// re-exec of the race-instrumented test binary pays ~1 s of ThreadSanitizer
+// startup (hivecommons/dibs#844), so the parsing matrix itself runs
+// in-process in TestMaxUploadBytesMatrix below and the extraction path is
+// covered by TestExtractWorkerRoundTrip.
 func TestExtractWorkerEnvironment(t *testing.T) {
 	useTestWorker(t)
 	for _, key := range []string{
@@ -100,6 +107,61 @@ func TestExtractWorkerEnvironment(t *testing.T) {
 	} {
 		t.Setenv(key, "must-not-reach-worker")
 	}
+	for _, key := range []string{"DIBS_INTAKE_MAX_MB", "IDEATE_INTAKE_MAX_MB"} {
+		t.Setenv(key, "")
+		if err := os.Unsetenv(key); err != nil {
+			t.Fatal(err)
+		}
+	}
+	out, err := extractInWorker(context.Background(), *extractWorkerExe.Load(), ".txt", testWorkerInput("environment"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got testWorkerEnvironment
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	if len(got.Env) != 0 {
+		t.Fatalf("worker environment has %d entries (%v), want none: nothing is forwarded when no upload cap is set", len(got.Env), got.Env)
+	}
+	if want := int64(DefaultMaxUploadMB) << 20; got.MaxUploadBytes != want {
+		t.Fatalf("worker MaxUploadBytes = %d, want default %d", got.MaxUploadBytes, want)
+	}
+
+	// Both upload-cap variables set: exactly those two entries reach the
+	// worker, and the child parses them with primary-key precedence.
+	for key, value := range map[string]string{"DIBS_INTAKE_MAX_MB": "2", "IDEATE_INTAKE_MAX_MB": "3"} {
+		t.Setenv(key, value)
+	}
+	out, err = extractInWorker(context.Background(), *extractWorkerExe.Load(), ".txt", testWorkerInput("environment"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.Unmarshal([]byte(out), &got); err != nil {
+		t.Fatal(err)
+	}
+	forwarded := map[string]string{"DIBS_INTAKE_MAX_MB": "2", "IDEATE_INTAKE_MAX_MB": "3"}
+	if len(got.Env) != len(forwarded) {
+		t.Fatalf("worker environment has %d entries (%v), want %d", len(got.Env), got.Env, len(forwarded))
+	}
+	for _, entry := range got.Env {
+		key, value, _ := strings.Cut(entry, "=")
+		if want, ok := forwarded[key]; !ok {
+			t.Fatalf("unexpected worker environment variable %q", key)
+		} else if value != want {
+			t.Fatalf("worker %s = %q, want %q", key, value, want)
+		}
+	}
+	if want := int64(2) << 20; got.MaxUploadBytes != want {
+		t.Fatalf("worker MaxUploadBytes = %d, want %d (primary key wins in the child)", got.MaxUploadBytes, want)
+	}
+}
+
+// TestMaxUploadBytesMatrix covers the DIBS_INTAKE_MAX_MB / IDEATE_INTAKE_MAX_MB
+// parsing matrix in-process: MaxUploadBytes is a pure environment read, and
+// the re-exec'd worker calls the same function, so running every case through
+// a child process only buys ThreadSanitizer startup time.
+func TestMaxUploadBytesMatrix(t *testing.T) {
 	for _, tc := range []struct {
 		name string
 		env  map[string]string
@@ -124,31 +186,8 @@ func TestExtractWorkerEnvironment(t *testing.T) {
 			for key, value := range tc.env {
 				t.Setenv(key, value)
 			}
-			out, err := extractInWorker(context.Background(), *extractWorkerExe.Load(), ".txt", testWorkerInput("environment"))
-			if err != nil {
-				t.Fatal(err)
-			}
-			var got testWorkerEnvironment
-			if err := json.Unmarshal([]byte(out), &got); err != nil {
-				t.Fatal(err)
-			}
-			if len(got.Env) != len(tc.env) {
-				t.Fatalf("worker environment has %d entries, want %d", len(got.Env), len(tc.env))
-			}
-			for _, entry := range got.Env {
-				key, value, _ := strings.Cut(entry, "=")
-				if want, ok := tc.env[key]; !ok {
-					t.Fatalf("unexpected worker environment variable %q", key)
-				} else if value != want {
-					t.Fatalf("worker %s = %q, want %q", key, value, want)
-				}
-			}
-			if want := tc.mb << 20; got.MaxUploadBytes != want {
-				t.Fatalf("worker MaxUploadBytes = %d, want %d", got.MaxUploadBytes, want)
-			}
-			text, err := extractInWorker(context.Background(), *extractWorkerExe.Load(), ".txt", []byte("plain idea"))
-			if err != nil || text != "plain idea" {
-				t.Fatalf("extractInWorker = %q, %v; want plain idea", text, err)
+			if want := tc.mb << 20; MaxUploadBytes() != want {
+				t.Fatalf("MaxUploadBytes() = %d, want %d", MaxUploadBytes(), want)
 			}
 		})
 	}
