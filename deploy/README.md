@@ -386,8 +386,9 @@ kubectl -n dibs create secret generic dibs-secrets \
   can overlap the old and new pods — rollouts are zero-downtime.
 - Health/readiness: `GET /healthz` is a liveness-only check (process is up)
   returning `{"status":"ok","version":"<git sha>"}`. `GET /readyz` additionally
-  verifies the `/data` store directory is accessible and writable, returning
-  503 if not — this is what the readiness probe uses, so a pod is never
+  verifies the `/data` store directory is accessible and writable, and that
+  the store is not degraded by a failed rollback (which only a restart
+  clears), returning 503 if not — this is what the readiness probe uses, so a pod is never
   routed traffic before (or after) its store dependency is usable.
 
 ## Metrics and alerts (optional)
@@ -403,6 +404,7 @@ endpoint is not reachable from the public host. Metrics:
 `dibs_match_llm_calls_total{op,outcome}`,
 `dibs_intake_extraction_total{outcome}` (`ok`, `unparsable` for an unreadable document, `worker_error` for an extraction-worker failure),
 `dibs_notifications_total{kind,outcome}`,
+`dibs_store_rollback_failures_total`,
 `dibs_rate_limited_total{operation}`,
 `dibs_moderation_queue_ideas{state}` (gauge, `state` is `flagged` or `pending`) and
 `dibs_moderation_oldest_pending_timestamp_seconds` (gauge).
@@ -414,6 +416,14 @@ notification was rolled back and the recipient never received it while the
 request still succeeded — every series is emitted from process start (zero
 when unseen), so `increase(dibs_notifications_total{outcome="error"}[10m])`
 is the drop signal the `DibsNotificationsDropped` alert watches.
+
+`dibs_store_rollback_failures_total` counts idea-file rollbacks after a
+failed index write that could not restore the previous on-disk state
+(issue #856). Each increment also marks the store degraded, so `/readyz`
+fails until a restart reconciles memory with disk; the counter is emitted
+from process start (zero when unseen), and
+`increase(dibs_store_rollback_failures_total[10m])` is the signal the
+`DibsStoreRollbackFailed` alert watches.
 
 The two `dibs_moderation_*` gauges are read from the idea store on every
 scrape, so they are right after a restart. Both are left out when the store

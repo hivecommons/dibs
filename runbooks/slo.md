@@ -14,8 +14,10 @@ Kubernetes, and from the periodic `metrics` JSON log lines emitted by
 | Latency | Average `avg_ms` for API routes stays under 500 ms in each 5-minute flush | `dibs_http_request_duration_seconds` (`_sum` / `_count`), or `metrics http` log lines, `avg_ms` | 99% of flushes |
 
 Probe semantics: `/healthz` is liveness only (process is up). `/readyz`
-checks that the store's data directory is accessible and writable, which is
-required to serve traffic, so it is the signal for availability.
+checks that the store's data directory is accessible and writable, and that
+the store is not degraded by a failed rollback (see
+[incident-response.md section 13](incident-response.md#13-store-rollback-alert)).
+Both are required to serve traffic, so it is the signal for availability.
 
 ## Measuring from /metrics
 
@@ -51,6 +53,9 @@ extraction worker itself; see
 [incident-response.md section 11](incident-response.md#11-intake-extraction-failures)).
 Notification delivery: `dibs_notifications_total{kind,outcome}` — any
 `outcome="error"` increase is a notification a recipient never received.
+Store durability: `dibs_store_rollback_failures_total` — any increase means
+a rollback after a failed index write could not restore the idea file, so
+memory and disk stay divergent (and `/readyz` fails) until a restart.
 
 ## Measuring from logs
 

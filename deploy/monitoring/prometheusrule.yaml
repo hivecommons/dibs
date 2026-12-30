@@ -38,7 +38,7 @@ spec:
             severity: critical
           annotations:
             runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#2-decide
-            summary: Dibs /readyz is failing; the store data directory is not usable.
+            summary: Dibs /readyz is failing; the store data directory is not usable, or the store is degraded until a restart.
         - alert: DibsDown
           expr: absent(up{namespace="dibs",job="dibs"} == 1)
           for: 5m
@@ -95,6 +95,22 @@ spec:
           annotations:
             runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#12-notification-drop-alert
             summary: Dibs dropped {{ $labels.kind }} notifications in the last 10 minutes; those recipients were never notified.
+        # A rollback that cannot restore the previous idea file after a
+        # failed index write leaves the rewound in-memory index and the idea
+        # files divergent until a restart reconciles them (issue #856). The
+        # triggering request already failed with a 5xx and, before the
+        # degraded state, /readyz stayed green — the same faulting data
+        # volume that broke the index write is what breaks the rollback.
+        # The store also marks itself degraded, so DibsReadyzFailing
+        # (critical) fires alongside this alert.
+        - alert: DibsStoreRollbackFailed
+          expr: sum(increase(dibs_store_rollback_failures_total[10m])) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#13-store-rollback-alert
+            summary: Dibs failed to roll back an idea write after a failed index write; memory and disk are divergent until a restart.
         - alert: DibsMatchLLMErrorRatio
           expr: |
             sum by (op) (increase(dibs_match_llm_calls_total{outcome="llm_error"}[30m]))

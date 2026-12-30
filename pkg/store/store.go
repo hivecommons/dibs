@@ -466,6 +466,15 @@ type Store struct {
 	dir   string
 	index map[string]indexEntry
 
+	// degraded is non-nil once a rollback after a failed index write could
+	// not restore the idea file's previous on-disk state (issue #856): the
+	// in-memory index has been rewound while the file still holds the
+	// change the client was told failed, and only a restart — whose
+	// reconcileLocked re-adopts or prunes from disk — can re-align them.
+	// Ping reports it so /readyz stops serving the pod until then.
+	// Guarded by mu.
+	degraded error
+
 	// pingMu guards lastWriteProbe: the last time Ping's write probe
 	// succeeded, used to throttle probe-file churn (see Ping).
 	pingMu         sync.Mutex
@@ -566,11 +575,19 @@ const pingWriteProbeInterval = 5 * time.Second
 // writable, i.e. the dependency required to actually serve traffic (every
 // mutating API call and most reads go through this directory). It is meant
 // for readiness probes: a stat failure here means the pod cannot serve
-// requests even though the process itself is alive.
+// requests even though the process itself is alive. It also fails once the
+// store is degraded by a rollback that could not restore the previous
+// on-disk state after a failed index write (issue #856): memory and disk
+// have diverged and only a restart reconciles them, which is not a state
+// to serve from.
 func (s *Store) Ping() error {
 	s.mu.RLock()
 	dir := s.dir
+	degraded := s.degraded
 	s.mu.RUnlock()
+	if degraded != nil {
+		return fmt.Errorf("store: degraded until restart: %w", degraded)
+	}
 
 	info, err := os.Stat(dir)
 	if err != nil {
@@ -616,9 +633,36 @@ func newID() (string, error) {
 	return string(b), nil
 }
 
+// Rollback test seams: production code always uses the real calls,
+// mirroring the sync hooks in pkg/fsutil. They exist so a test can inject
+// the failing rollback whose error issue #856 found silently discarded.
+var (
+	rollbackWriteFile  = fsutil.AtomicWriteFile
+	rollbackRemoveFile = os.Remove
+)
+
+// rollbackFailedLocked records that the rollback after a failed index write
+// could not restore the idea file's previous state: the in-memory index has
+// been rewound while the file on disk still holds the change the client was
+// told failed, and only a restart's reconcileLocked can re-align the two.
+// The failure is counted for /metrics, logged with the idea id, and — the
+// first time — marks the store degraded so Ping (and /readyz behind it)
+// stops reporting the pod ready instead of silently serving divergent
+// data. Caller holds s.mu.
+func (s *Store) rollbackFailedLocked(id string, err error) {
+	rollbackFailures.Add(1)
+	slog.Error("store rollback failed", "idea_id", id, "err", err)
+	if s.degraded == nil {
+		s.degraded = fmt.Errorf("rollback of idea %s failed: %w", id, err)
+	}
+}
+
 // persistLocked writes the idea file and index. Caller holds s.mu.
 // If the index write fails, the idea file and in-memory index are rolled
-// back to their previous state so memory and disk stay consistent.
+// back to their previous state so memory and disk stay consistent. A
+// rollback that itself fails is not discarded: it is counted, logged, and
+// marks the store degraded (see rollbackFailedLocked), because memory and
+// disk have diverged until a restart reconciles them.
 func (s *Store) persistLocked(idea *Idea) error {
 	prevRaw, readErr := os.ReadFile(s.ideaPath(idea.ID))
 	prevEntry, hadEntry := s.index[idea.ID]
@@ -633,9 +677,13 @@ func (s *Store) persistLocked(idea *Idea) error {
 			delete(s.index, idea.ID)
 		}
 		if readErr == nil {
-			_ = fsutil.AtomicWriteFile(s.ideaPath(idea.ID), prevRaw)
-		} else {
-			_ = os.Remove(s.ideaPath(idea.ID))
+			if rerr := rollbackWriteFile(s.ideaPath(idea.ID), prevRaw); rerr != nil {
+				s.rollbackFailedLocked(idea.ID, rerr)
+			}
+		} else if rerr := rollbackRemoveFile(s.ideaPath(idea.ID)); rerr != nil && !errors.Is(rerr, os.ErrNotExist) {
+			// ErrNotExist means the file is already gone — the wanted end
+			// state holds — so only other errors are a divergence.
+			s.rollbackFailedLocked(idea.ID, rerr)
 		}
 		return err
 	}
@@ -916,6 +964,8 @@ func (s *Store) Transition(id, to string) (*Idea, error) {
 // Delete removes an idea. The caller is responsible for authorization.
 // The idea file must be readable for rollback; if unreadable (other than not-exist),
 // the delete is aborted to ensure rollback can restore it if the index write fails.
+// A rollback that itself fails is counted, logged, and marks the store
+// degraded (see rollbackFailedLocked, issue #856).
 func (s *Store) Delete(id string) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -934,7 +984,9 @@ func (s *Store) Delete(id string) error {
 	if err := s.writeIndexLocked(); err != nil {
 		s.index[id] = prevEntry
 		if readErr == nil {
-			_ = fsutil.AtomicWriteFile(s.ideaPath(id), prevRaw)
+			if rerr := rollbackWriteFile(s.ideaPath(id), prevRaw); rerr != nil {
+				s.rollbackFailedLocked(id, rerr)
+			}
 		}
 		return err
 	}
