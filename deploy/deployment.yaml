@@ -39,8 +39,8 @@ spec:
           type: RuntimeDefault
       containers:
         - name: dibs
-          # main c4e2904b18a3ddf396d8d9c4209d21977948dccd; automated pin bump (.github/workflows/pin-bump.yml)
-          image: ghcr.io/hivecommons/dibs@sha256:27e1445f6588e17ca5d2e28f0d93e8ce65631b1169a2a23c818c78e52d0dd1cb
+          # main 71a39d40ff5696fbb976312a836ff977abc0287a; automated pin bump (.github/workflows/pin-bump.yml)
+          image: ghcr.io/hivecommons/dibs@sha256:586bcfb06c2bb90cb842be6d532dd79be50d665951b6320d999d003eb2f954ea
           ports:
             - name: http
               containerPort: 8080
