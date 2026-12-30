@@ -424,6 +424,38 @@
           }
         }
       ]
+    },
+    {
+      "id": 13,
+      "type": "timeseries",
+      "title": "Store rollback failures",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "$datasource"
+      },
+      "gridPos": {
+        "h": 8,
+        "w": 24,
+        "x": 0,
+        "y": 64
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(increase(dibs_store_rollback_failures_total[10m]))",
+          "legendFormat": "rollback failures (10m)",
+          "datasource": {
+            "type": "prometheus",
+            "uid": "$datasource"
+          }
+        }
+      ]
     }
   ]
 }
