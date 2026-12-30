@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"regexp"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -329,10 +330,44 @@ func TestListenMetricsBadAddr(t *testing.T) {
 func TestRunStartsMetricsListener(t *testing.T) {
 	setupEnv(t, t.TempDir())
 	t.Setenv("DIBS_METRICS_ADDR", "127.0.0.1:0")
-	if err := run(nil, io.Discard, io.Discard, testServe(nil, nil)); err != nil {
+	var logs syncWriter
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	var bound string
+	serve := func(*http.Server) error {
+		deadline := time.Now().Add(5 * time.Second)
+		for time.Now().Before(deadline) {
+			if m := metricsListeningAddr.FindStringSubmatch(logs.String()); m != nil {
+				bound = m[1]
+				return nil
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return errors.New("metrics listener never announced itself in the startup log")
+	}
+	if err := run(nil, io.Discard, io.Discard, serve); err != nil {
 		t.Fatalf("run: %v", err)
 	}
+	resp, err := http.Get("http://" + bound + "/metrics")
+	if err != nil {
+		t.Fatalf("GET /metrics on the bound listener %s: %v", bound, err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("reading /metrics from %s: %v", bound, err)
+	}
+	if !strings.Contains(string(body), "dibs_moderation_queue_ideas") {
+		t.Errorf("metrics listener at %s is not serving the moderation gauges:\n%s", bound, body)
+	}
 }
+
+// metricsListeningAddr extracts the bound address from the listener's
+// "metrics listening" startup record (the JSON handler emits the message
+// first and its attributes in the order given).
+var metricsListeningAddr = regexp.MustCompile(`"msg":"metrics listening","addr":"([^"]+)"`)
 
 // TestServeUntilShutdownDeadline pins the drain-timeout arm: a request still
 // in flight when the context is cancelled must surface Shutdown's deadline

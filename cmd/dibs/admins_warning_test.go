@@ -14,9 +14,9 @@ func TestRunWarnsWhenNoModerationAdmins(t *testing.T) {
 		setupEnv(t, t.TempDir())
 		t.Setenv("DIBS_ADMINS", admins)
 		t.Setenv("IDEATE_ADMINS", "")
-		var logs bytes.Buffer
+		var logs syncWriter
 		prev := slog.Default()
-		slog.SetDefault(slog.New(slog.NewJSONHandler(&syncWriter{w: &logs}, nil)))
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
 		t.Cleanup(func() { slog.SetDefault(prev) })
 		err := run(nil, io.Discard, io.Discard, testServe(nil, nil))
 		if err != nil {
@@ -29,13 +29,21 @@ func TestRunWarnsWhenNoModerationAdmins(t *testing.T) {
 }
 
 // syncWriter guards the buffer against background jobs that log concurrently.
+// String reads under the same lock, so a test can poll the captured log for
+// a line while a background goroutine is still writing it.
 type syncWriter struct {
-	mu sync.Mutex
-	w  io.Writer
+	mu  sync.Mutex
+	buf bytes.Buffer
 }
 
 func (s *syncWriter) Write(p []byte) (int, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	return s.w.Write(p)
+	return s.buf.Write(p)
+}
+
+func (s *syncWriter) String() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.buf.String()
 }

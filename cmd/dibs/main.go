@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -99,12 +100,20 @@ func hubURLFromEnv() string {
 	return strings.TrimRight(u, "/")
 }
 
-// listenMetrics serves the Prometheus /metrics endpoint on addr until it
-// fails. It is a separate listener so ingress, which only targets the
-// application port, can never expose it.
+// listenMetrics binds the Prometheus /metrics endpoint on addr and serves it
+// until it fails. It is a separate listener so ingress, which only targets
+// the application port, can never expose it. It binds before serving so the
+// startup log can name the address actually bound (":0" picks a port only
+// the listener knows) — that line is what makes the DIBS_METRICS_ADDR
+// wiring observable from outside the process.
 func listenMetrics(addr string, extra ...func(io.Writer)) error {
+	ln, err := net.Listen("tcp", addr)
+	if err != nil {
+		return err
+	}
+	slog.Info("metrics listening", "addr", ln.Addr().String())
 	srv := newHTTPServer(addr, server.MetricsHandler(extra...))
-	return srv.ListenAndServe()
+	return srv.Serve(ln)
 }
 
 // displayBasePath renders the normalized base path ("" means root) for logs.
