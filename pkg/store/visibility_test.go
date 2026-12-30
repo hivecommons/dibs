@@ -3,6 +3,7 @@ package store
 import (
 	"reflect"
 	"testing"
+	"time"
 )
 
 func visibilityFixture() *Idea {
@@ -118,5 +119,57 @@ func TestReadableBy(t *testing.T) {
 				t.Fatalf("ReadableBy(%q, admin=%v) = %v, want %v", tc.viewer, tc.admin, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestViewFor(t *testing.T) {
+	seen := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	idea := &Idea{
+		Author:            "alice",
+		Matches:           []Match{{RepoID: "org/fit"}},
+		CNCFMatches:       []CNCFMatch{{Name: "proj"}},
+		PassedRepos:       []string{"org/swiped"},
+		Reviews:           []ReviewEvent{{Actor: "root"}},
+		SuggestionsSeenAt: seen,
+		Offers: []Offer{
+			{RepoID: "org/pending-mine", Status: OfferPending},
+			{RepoID: "org/pending-other", Status: OfferPending},
+			{RepoID: "org/accepted-other", Status: OfferAccepted},
+		},
+	}
+
+	author := idea.ViewFor("ALICE", ownsOnly())
+	if !reflect.DeepEqual(*author, *idea) {
+		t.Fatalf("author view = %+v, want the record unchanged", *author)
+	}
+	if author == idea {
+		t.Fatalf("ViewFor returned the original record, not a copy")
+	}
+
+	stranger := idea.ViewFor("bob", ownsOnly("org/pending-mine"))
+	for _, leaked := range []struct {
+		name string
+		bad  bool
+	}{
+		{"Matches", stranger.Matches != nil},
+		{"CNCFMatches", stranger.CNCFMatches != nil},
+		{"PassedRepos", stranger.PassedRepos != nil},
+		{"Reviews", stranger.Reviews != nil},
+		{"SuggestionsSeenAt", !stranger.SuggestionsSeenAt.IsZero()},
+	} {
+		if leaked.bad {
+			t.Fatalf("non-author view kept %s", leaked.name)
+		}
+	}
+	wantOffers := []Offer{idea.Offers[0], idea.Offers[2]}
+	if !reflect.DeepEqual(stranger.Offers, wantOffers) {
+		t.Fatalf("non-author offers = %+v, want %+v", stranger.Offers, wantOffers)
+	}
+	if got := (&Idea{Offers: []Offer{{RepoID: "x", Status: OfferPending}}}).ViewFor("bob", ownsOnly()); got.Offers != nil {
+		t.Fatalf("nothing visible: offers = %+v, want nil", got.Offers)
+	}
+
+	if !idea.SuggestionsSeenAt.Equal(seen) || idea.Matches == nil || len(idea.Offers) != 3 {
+		t.Fatalf("ViewFor mutated the original: %+v", *idea)
 	}
 }

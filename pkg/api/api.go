@@ -152,14 +152,6 @@ func firstNonEmpty(values ...string) string {
 	return ""
 }
 
-func ideaForViewer(idea *store.Idea, viewer string) *store.Idea {
-	cp := *idea
-	if !strings.EqualFold(cp.Author, viewer) {
-		cp.SuggestionsSeenAt = time.Time{}
-	}
-	return &cp
-}
-
 func (a *API) handleMe(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, identity(r))
 }
@@ -732,21 +724,12 @@ func (a *API) handleGetIdea(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-// publicIdeaView scopes an idea to a viewer who may not be its author: the
-// author-only match state is dropped, pending offers are kept only for
-// repos the viewer owns, and the moderation review trail is kept only for
-// the author (admins read it through the admin listing).
+// publicIdeaView scopes an idea to a viewer who may not be its author. The
+// field-level projection is owned by store.Idea.ViewFor, the rule shared
+// with the MCP get_idea tool; the author-only moderation review trail is
+// kept only for the author (admins read it through the admin listing).
 func (a *API) publicIdeaView(idea *store.Idea, viewer string) *store.Idea {
-	cp := ideaForViewer(idea, viewer)
-	if strings.EqualFold(cp.Author, viewer) {
-		return cp
-	}
-	cp.Matches = nil
-	cp.CNCFMatches = nil
-	cp.PassedRepos = nil
-	cp.Reviews = nil
-	cp.Offers = cp.OffersVisibleTo(registry.OwnedBy(a.Registry, viewer))
-	return cp
+	return idea.ViewFor(viewer, registry.OwnedBy(a.Registry, viewer))
 }
 
 func (a *API) handleUpdateIdea(w http.ResponseWriter, r *http.Request) {

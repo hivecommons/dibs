@@ -165,6 +165,14 @@ ReviewEvent = {
 author's own reads; admins read it through the admin listing. Ideas created
 before moderation existed report `moderationState: "approved"`.
 
+The field scoping for a reader who is not the author has the same single
+owner as the read-access rule: `store.Idea.ViewFor` drops the author-only
+state (match suggestions, swiped repos, the review trail, and the
+suggestions-seen stamp) and scopes offers to the decided ones plus the
+viewer's own pending ones. Both the HTTP detail route and the MCP `get_idea`
+tool build their responses from that projection, each keeping its own output
+shape.
+
 ## Moderation
 
 Every idea carries a `moderationState` separate from its lifecycle `status`;

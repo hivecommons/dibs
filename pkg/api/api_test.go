@@ -98,20 +98,6 @@ func TestFirstNonEmpty(t *testing.T) {
 	}
 }
 
-func TestIdeaForViewerScrubsSeenAt(t *testing.T) {
-	seen := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	idea := &store.Idea{Author: "alice", SuggestionsSeenAt: seen}
-	if got := ideaForViewer(idea, "alice"); !got.SuggestionsSeenAt.Equal(seen) {
-		t.Fatalf("author view lost SuggestionsSeenAt")
-	}
-	if got := ideaForViewer(idea, "bob"); !got.SuggestionsSeenAt.IsZero() {
-		t.Fatalf("non-author view kept SuggestionsSeenAt")
-	}
-	if !idea.SuggestionsSeenAt.Equal(seen) {
-		t.Fatalf("ideaForViewer mutated the original")
-	}
-}
-
 func TestSummarizeMatchesCapsTopAtThree(t *testing.T) {
 	matches := []store.Match{
 		{RepoID: "a/a", Score: 4}, {RepoID: "b/b", Score: 3},

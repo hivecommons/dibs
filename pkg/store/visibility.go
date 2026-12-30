@@ -1,6 +1,9 @@
 package store
 
-import "strings"
+import (
+	"strings"
+	"time"
+)
 
 // PubliclyReadable reports whether anyone, signed in or not, may read the
 // idea: it is public and cleared by moderation.
@@ -57,4 +60,28 @@ func (i *Idea) OffersVisibleTo(owns func(repoID string) bool) []Offer {
 		}
 	}
 	return out
+}
+
+// ViewFor returns the idea as viewer may see it, as a shallow copy: the
+// author's own record comes back unchanged, while anyone else — admins
+// included — gets the author-only state dropped (match suggestions, swiped
+// repos, the moderation review trail, and the suggestions-seen stamp) and
+// the offers scoped by OffersVisibleTo.
+//
+// This is the single non-author field projection for every entry layer (the
+// HTTP API and the MCP get_idea tool), so a field added to Idea is hidden
+// here once instead of per surface. Read access itself is decided by
+// ReadableBy; ViewFor only shapes what an already-authorized reader sees.
+func (i *Idea) ViewFor(viewer string, owns func(repoID string) bool) *Idea {
+	cp := *i
+	if strings.EqualFold(cp.Author, viewer) {
+		return &cp
+	}
+	cp.Matches = nil
+	cp.CNCFMatches = nil
+	cp.PassedRepos = nil
+	cp.Reviews = nil
+	cp.SuggestionsSeenAt = time.Time{}
+	cp.Offers = cp.OffersVisibleTo(owns)
+	return &cp
 }

@@ -331,15 +331,19 @@ func (t *tools) getIdea(ctx context.Context, req *mcpsdk.CallToolRequest, in get
 	if !idea.ReadableBy(viewer, auth.IsAdmin(viewer), owns) {
 		return nil, getIdeaOutput{}, store.ErrNotFound
 	}
-	matches, offers := match.CapMatches(idea.Matches), idea.Offers
-	if !strings.EqualFold(idea.Author, viewer) {
-		matches, offers = nil, idea.OffersVisibleTo(owns)
+	// Same non-author field scoping as GET /api/ideas/{id}: the projection is
+	// owned by store.Idea.ViewFor, and this tool only keeps its own output
+	// shape (the match cap) on top of it.
+	view := idea.ViewFor(viewer, owns)
+	var matches []store.Match
+	if view.Matches != nil {
+		matches = match.CapMatches(view.Matches)
 	}
 	return nil, getIdeaOutput{
 		ID: idea.ID, Title: idea.Title, Description: idea.Body, Author: idea.Author,
 		Visibility: idea.Visibility, Status: idea.Status, Phase: idea.Status, Tags: idea.Tags,
 		ModerationState: idea.ModerationState,
-		Matches:         matches, Offers: offers, TargetRepo: idea.TargetRepo, IssueURL: idea.IssueURL,
+		Matches:         matches, Offers: view.Offers, TargetRepo: idea.TargetRepo, IssueURL: idea.IssueURL,
 		URL: ideaURL(req, t.cfg.BasePath, idea.ID),
 	}, nil
 }
