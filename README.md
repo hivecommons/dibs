@@ -390,6 +390,9 @@ expects it. The ingest commands submit to `https://dibs.hivecommons.dev` by
 default (`--server` or `$DIBS_URL` to change it) and read your hub token from
 `$DIBS_TOKEN` (see [Token](#token)).
 
+Binaries installed with `go install` report `dibs unknown (unknown)` from
+`--version`, because only Docker and CI builds stamp the commit.
+
 Each poller has one further prerequisite: `dibs ingest plaud` also needs
 Node.js (its Plaud MCP server is launched with `npx`, see
 [Capture voice notes from a Plaud recorder](#capture-voice-notes-from-a-plaud-recorder)),
@@ -633,7 +636,15 @@ for development only, not a production authentication service.
 go test -race -count=1 ./...
 go run ./cmd/dibs            # serves on :8080 at /
 go build -o dibs ./cmd/dibs  # builds the binary (plain `go build ./...` writes none)
-./dibs --version             # prints the embedded commit
+./dibs --version             # plain builds print "dibs unknown (unknown)"; only Docker/CI builds print the commit
+```
+
+A plain `go build` does not stamp the commit. To get a commit-stamped binary,
+pass the build metadata with `-ldflags`:
+
+```sh
+go build -ldflags "-X main.gitHash=$(git rev-parse HEAD) -X main.gitShort=$(git rev-parse --short HEAD)" -o dibs ./cmd/dibs
+./dibs --version             # prints the commit
 ```
 
 ### Running locally with sign-in
