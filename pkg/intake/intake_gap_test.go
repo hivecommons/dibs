@@ -2,6 +2,7 @@ package intake
 
 import (
 	"bytes"
+	"log/slog"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -296,5 +297,26 @@ func TestStripRTFUnicodeAndCodepage(t *testing.T) {
 				t.Errorf("StripRTF(%q) = %q, want %q", tc.in, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestMaxUploadBytesWarnsOnInvalid(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+
+	t.Setenv("DIBS_INTAKE_MAX_MB", "45 MB")
+	if got := MaxUploadBytes(); got != int64(DefaultMaxUploadMB)*1024*1024 {
+		t.Fatalf("got %d, want default", got)
+	}
+	if !strings.Contains(buf.String(), "ignoring invalid DIBS_INTAKE_MAX_MB") {
+		t.Fatalf("missing warning, log: %q", buf.String())
+	}
+	buf.Reset()
+	t.Setenv("DIBS_INTAKE_MAX_MB", "7")
+	MaxUploadBytes()
+	if buf.Len() != 0 {
+		t.Fatalf("unexpected log for valid value: %q", buf.String())
 	}
 }

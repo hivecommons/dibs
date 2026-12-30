@@ -357,7 +357,7 @@ the PDB to force a drain through.
 | `DIBS_RATE_INTAKE_PER_HOUR` / `DIBS_RATE_INTAKE_PER_DAY` | ConfigMap (optional) | `10` / `30` | Per-ideator budget for document/audio uploads and voice recordings, per rolling hour / 24 h; `0` = unlimited |
 | `DIBS_RATE_REFINE_PER_HOUR` / `DIBS_RATE_REFINE_PER_DAY` | ConfigMap (optional) | `10` / `30` | Per-ideator budget for AI refinements, per rolling hour / 24 h; `0` = unlimited |
 | `DIBS_RATE_EDIT_PER_HOUR` / `DIBS_RATE_EDIT_PER_DAY` | ConfigMap (optional) | `20` / `60` | Per-ideator budget for edits to an idea's title or body, per rolling hour / 24 h; `0` = unlimited |
-| `DIBS_INTAKE_MAX_MB` | ConfigMap (optional) | `25` | Max upload size (MB) accepted for idea-intake file uploads. `ingress.yaml` pins `nginx.ingress.kubernetes.io/proxy-body-size: "30m"` to stay above this cap; raise both together or ingress-nginx returns 413 first |
+| `DIBS_INTAKE_MAX_MB` | ConfigMap (optional) | `25` | Max upload size (MB) accepted for idea-intake file uploads (a non-positive or non-integer value is ignored with a warning log and `25` applies). `ingress.yaml` pins `nginx.ingress.kubernetes.io/proxy-body-size: "30m"` to stay above this cap; raise both together or ingress-nginx returns 413 first |
 | `DIBS_INTAKE_EXTRACT_WORKER` | ConfigMap (optional) | _(on)_ | Set to `off` to extract uploaded documents in-process instead of in a memory-limited, time-limited child worker (not recommended) |
 | `DIBS_STT_URL` | Secret (optional) | unset | Speech-to-text gateway; unset ⇒ voice/audio idea submission disabled |
 | `DIBS_STT_KEY` | Secret (optional) | unset | API key for the STT gateway |

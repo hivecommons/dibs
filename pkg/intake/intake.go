@@ -87,6 +87,8 @@ func MaxUploadBytes() int64 {
 	if raw := strings.TrimSpace(envutil.Get("DIBS_INTAKE_MAX_MB")); raw != "" {
 		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
 			mb = n
+		} else {
+			slog.Warn("ignoring invalid DIBS_INTAKE_MAX_MB", "value", raw, "default", DefaultMaxUploadMB)
 		}
 	}
 	return int64(mb) * 1024 * 1024
