@@ -401,6 +401,7 @@ endpoint is not reachable from the public host. Metrics:
 `dibs_background_job_runs_total{job,result}`,
 `dibs_background_job_last_success_timestamp_seconds{job}`,
 `dibs_match_llm_calls_total{op,outcome}`,
+`dibs_intake_extraction_total{outcome}` (`ok`, `unparsable` for an unreadable document, `worker_error` for an extraction-worker failure),
 `dibs_rate_limited_total{operation}`,
 `dibs_moderation_queue_ideas{state}` (gauge, `state` is `flagged` or `pending`) and
 `dibs_moderation_oldest_pending_timestamp_seconds` (gauge).

@@ -46,6 +46,7 @@ is not yet known. If a recent merge is the obvious cause, go straight to
 | Errors began right after a rollout | bad release | Follow [release-rollback.md](release-rollback.md). |
 | Pod restarting | crash, OOM or a corrupt store file | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. If the log says `corrupt rate-limits.json`, follow [data-recovery.md](data-recovery.md#corrupt-rate-limitsjson). |
 | A new or edited idea is visible to its author only; no matching or offers | it is waiting for moderation review, or no admin is configured | Follow [section 10](#10-idea-moderation-queue). |
+| Document uploads all return 400 `could not extract text from document` while other routes work, and `DibsIntakeExtractionFailing` is firing (or `worker_error` climbs on `dibs_intake_extraction_total`) | the extraction worker is broken — timed out, killed on its memory budget, or a bad binary after a rollout | Follow [section 11](#11-intake-extraction-failures). |
 | 4xx on authenticated routes only | auth or secret misconfiguration | Verify the deployed `dibs-secrets` Secret and `dibs-config` ConfigMap against `deploy/`. |
 | `kubectl drain` or an upgrade stuck on `Cannot evict pod as it would violate the pod's disruption budget` | a voluntary disruption of the single replica was attempted while it runs | Expected: the PodDisruptionBudget (`deploy/pdb.yaml`) is doing its job. Follow the drain procedure in [deploy/README.md](../deploy/README.md); do not delete the PDB to force it through. |
 
@@ -316,3 +317,37 @@ that idea's clock, so read it as a lower bound on the wait.
    ```
 
    A 409 means the author edited the idea after you listed it: list again.
+
+## 11. Intake extraction failures
+
+For `DibsIntakeExtractionFailing`. A document upload whose text cannot be
+extracted is answered 400 `could not extract text from document`, so no 5xx
+is counted and `/readyz` stays `ok` even when every upload fails — the first
+signal without this alert is user reports. The counter separates the two
+causes: `outcome="unparsable"` is the uploaded document (a user error, the
+normal 400), `outcome="worker_error"` is the extraction worker itself —
+timed out, killed on its memory budget, or a broken binary after a rollout.
+
+1. Confirm the failure rate: `dibs_intake_extraction_total{outcome="worker_error"}`
+   against the total for all outcomes, or in logs:
+   `kubectl -n dibs logs deploy/dibs --since=1h | grep '"intake extraction worker failed"'`.
+   Each line carries `ext`, `err` and `timed_out` (see section 1): `exit
+   status 2`, `signal: killed`, `timed_out=true` or a start error (`no such
+   file or directory`) across many uploads points at the worker, while
+   `exit status 1` is usually an unreadable document — those land on
+   `outcome="unparsable"`, do not raise this alert, and are the worker
+   doing its job.
+2. `signal: killed` means the worker exceeded its data budget
+   (`workerDataBudget`, pkg/intake/worker.go). If the pod itself restarts
+   too, follow [section 7](#7-pod-restart-alert) for how the pod limit and
+   the worker budgets are sized together.
+3. If failures began right after a rollout, follow
+   [release-rollback.md](release-rollback.md): a broken worker binary is
+   exactly the case where `/readyz` stays `ok` while every document upload
+   fails.
+4. As a stopgap only, extraction can run in the parent process by setting
+   `DIBS_INTAKE_EXTRACT_WORKER=off` (an env entry in the `dibs-config`
+   ConfigMap, then `kubectl -n dibs rollout restart deploy/dibs`). This
+   trades the worker's memory isolation — a crafted document can then take
+   down the whole pod (hivecommons/dibs#590) — so remove it once the
+   rollout is fixed.

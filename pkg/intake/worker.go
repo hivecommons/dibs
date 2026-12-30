@@ -76,12 +76,19 @@ func extractWorkerEnabled() (string, bool) {
 }
 
 // extractDocument runs ExtractDocument in the extraction worker when one is
-// configured, in-process otherwise.
+// configured, in-process otherwise. Every outcome is counted: in-process
+// extraction has no worker to fail, so an error there is the document's.
 func extractDocument(ctx context.Context, ext string, data []byte) (string, error) {
 	if exe, ok := extractWorkerEnabled(); ok {
 		return extractInWorker(ctx, exe, ext, data)
 	}
-	return ExtractDocument(ext, data)
+	text, err := ExtractDocument(ext, data)
+	if err != nil {
+		extractionStats.record(outcomeExtractUnparsable)
+	} else {
+		extractionStats.record(outcomeExtractOK)
+	}
+	return text, err
 }
 
 // maxWorkerOutputBytes caps the text read back from a worker. No extractor
@@ -125,6 +132,7 @@ func extractInWorker(ctx context.Context, exe, ext string, data []byte) (string,
 		// private document. A canceled request is not a failure.
 		if !errors.Is(ctx.Err(), context.Canceled) {
 			slog.Warn("intake extraction worker failed", "ext", ext, "err", err, "timed_out", errors.Is(ctx.Err(), context.DeadlineExceeded))
+			extractionStats.record(workerFailureOutcome(ctx, err))
 		}
 		if ctx.Err() != nil {
 			return "", fmt.Errorf("extraction worker: %w", ctx.Err())
@@ -132,9 +140,27 @@ func extractInWorker(ctx context.Context, exe, ext string, data []byte) (string,
 		return "", fmt.Errorf("extraction worker: %w: %s", err, strings.TrimSpace(stderr.buf.String()))
 	}
 	if stdout.overflow {
+		extractionStats.record(outcomeExtractWorkerError)
 		return "", fmt.Errorf("extraction worker output exceeds %d bytes", stdout.max)
 	}
+	extractionStats.record(outcomeExtractOK)
 	return stdout.buf.String(), nil
+}
+
+// workerFailureOutcome classifies a failed worker run for the extraction
+// counter. Exit status 1 is serveWorker reporting a document-level failure
+// (an unreadable or unparsable upload, which stays a user error); every
+// other exit — a timeout, a kill on the worker's memory budget, exit 2
+// (binary/argument mismatch) or a start error — points at the worker.
+func workerFailureOutcome(ctx context.Context, err error) string {
+	if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+		return outcomeExtractWorkerError
+	}
+	var ee *exec.ExitError
+	if errors.As(err, &ee) && ee.ExitCode() == 1 {
+		return outcomeExtractUnparsable
+	}
+	return outcomeExtractWorkerError
 }
 
 // cappedBuffer keeps the first max bytes written to it and discards (while

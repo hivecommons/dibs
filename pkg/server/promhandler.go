@@ -4,6 +4,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/hivecommons/dibs/pkg/intake"
 	"github.com/hivecommons/dibs/pkg/match"
 	"github.com/hivecommons/dibs/pkg/ratelimit"
 )
@@ -20,6 +21,7 @@ func MetricsHandler(extra ...func(io.Writer)) http.Handler {
 		reqStats.writeProm(w)
 		jobStats.writeProm(w)
 		match.WritePrometheus(w)
+		intake.WritePrometheus(w)
 		ratelimit.WritePrometheus(w)
 		for _, write := range extra {
 			write(w)

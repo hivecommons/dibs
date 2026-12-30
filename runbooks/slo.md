@@ -44,7 +44,11 @@ The `DibsHighLatencyP95` alert reads the same histogram's buckets.
 
 Background jobs: `dibs_background_job_runs_total{job,result}` and
 `time() - dibs_background_job_last_success_timestamp_seconds{job}` for
-staleness. LLM outcomes: `dibs_match_llm_calls_total{op,outcome}`.
+staleness. LLM outcomes: `dibs_match_llm_calls_total{op,outcome}`. Intake
+extraction outcomes: `dibs_intake_extraction_total{outcome}` — `ok`,
+`unparsable` (the uploaded document, answered 400) and `worker_error` (the
+extraction worker itself; see
+[incident-response.md section 11](incident-response.md#11-intake-extraction-failures)).
 
 ## Measuring from logs
 

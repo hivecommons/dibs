@@ -14,6 +14,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
+	"github.com/hivecommons/dibs/pkg/intake"
 	"github.com/hivecommons/dibs/pkg/match"
 	"github.com/hivecommons/dibs/pkg/store"
 )
@@ -104,8 +105,9 @@ func parseExposition(t *testing.T, body string) exposition {
 }
 
 // scrapeAllFamilies drives one sample through every metric family the
-// alerts select on — a failing /readyz request, a failing background job
-// and a failing match-engine LLM call — then scrapes /metrics.
+// alerts select on — a failing /readyz request, a failing background job, a
+// failing match-engine LLM call and one of each intake extraction outcome —
+// then scrapes /metrics.
 func scrapeAllFamilies(t *testing.T) exposition {
 	t.Helper()
 	reqStats.record("GET", routeGroup("", "/readyz"), http.StatusInternalServerError, time.Millisecond)
@@ -134,6 +136,22 @@ func scrapeAllFamilies(t *testing.T) exposition {
 	if _, err := eng.EnsureTLDR(context.Background(), idea); err != nil {
 		t.Fatalf("EnsureTLDR: %v", err)
 	}
+
+	// Document extraction outcomes: ok (an in-process text upload),
+	// unparsable (a malformed PDF the worker rejects) and worker_error (a
+	// worker binary that cannot start — the failure mode a bad rollout of
+	// the extraction worker produces).
+	if _, err := intake.ProcessWithContext(context.Background(), "note.txt", "text/plain", []byte("alert contract")); err != nil {
+		t.Fatalf("intake ok sample: %v", err)
+	}
+	if _, err := intake.ProcessWithContext(context.Background(), "broken.pdf", "application/pdf", []byte("%PDF-1.4\ngarbage")); err == nil {
+		t.Fatal("intake unparsable sample: want an error")
+	}
+	intake.SetExtractWorker("/nonexistent/dibs-worker")
+	if _, err := intake.ProcessWithContext(context.Background(), "note.txt", "text/plain", []byte("alert contract")); err == nil {
+		t.Fatal("intake worker_error sample: want an error")
+	}
+	intake.SetExtractWorker("")
 
 	rr := httptest.NewRecorder()
 	MetricsHandler(ModerationMetrics(st)).ServeHTTP(rr, httptest.NewRequest(http.MethodGet, "/metrics", nil))

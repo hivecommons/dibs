@@ -92,6 +92,22 @@ spec:
           annotations:
             runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#6-match-engine-llm-alert
             summary: More than half of Dibs match-engine LLM calls for op {{ $labels.op }} are failing.
+        # Document-extraction failures are answered 400, so the 5xx alerts
+        # cannot see a broken extraction worker. Only this counter separates
+        # a worker failure (timeout, memory budget, broken binary after a
+        # rollout) from an unparsable upload, which stays a user error; the
+        # minimum-volume guard keeps low traffic from paging.
+        - alert: DibsIntakeExtractionFailing
+          expr: |
+            sum(increase(dibs_intake_extraction_total{outcome="worker_error"}[30m]))
+              / sum(increase(dibs_intake_extraction_total[30m])) > 0.5
+            and sum(increase(dibs_intake_extraction_total[30m])) >= 5
+          for: 15m
+          labels:
+            severity: warning
+          annotations:
+            runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#11-intake-extraction-failures
+            summary: More than half of Dibs document extractions are failing in the extraction worker.
         - alert: DibsPodRestarting
           # Needs kube-state-metrics. Catches OOM kills and crash loops that
           # recover between scrapes, which DibsDown (absent up) does not see.
