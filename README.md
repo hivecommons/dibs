@@ -379,8 +379,8 @@ The flow is: record on the Plaud → the Plaud app uploads and transcribes it �
 Dibs, tagged `plaud`, with the Plaud summary and transcript as its body.
 
 ```sh
-# Once: sign in to Plaud through its MCP server (the token stays in ~/.plaud).
-# Then, with your hub token (see "Token" above):
+# Once: sign in to Plaud — see "First run: Plaud sign-in" below
+# (the token stays in ~/.plaud). Then, with your hub token (see "Token" above):
 export DIBS_TOKEN=...
 dibs ingest plaud --dry-run          # first time: see what would be submitted
 dibs ingest plaud                    # one pass, for cron/launchd
@@ -389,24 +389,40 @@ dibs ingest plaud --interval 15m     # or keep polling
 
 ### First run: Plaud sign-in
 
-The Plaud MCP server owns the Plaud login. On its first start it prints a
-sign-in URL on stderr (which `dibs ingest plaud` forwards) and waits for the
-browser to redirect to its callback on `http://localhost:8199`. Open the URL,
-approve, and the server writes its OAuth token to `~/.plaud/tokens-mcp.json`;
-later runs are unattended. Dibs never reads, copies, or logs that file.
-
-On a headless or remote host the callback still has to reach the machine
-running the server. Either forward the port while you sign in:
+The Plaud MCP server owns the Plaud login, and its OAuth token lives in
+`~/.plaud/tokens-mcp.json`; Dibs never reads, copies, or logs that file. With
+the pinned server version (`@plaud-ai/mcp@0.3.15`) there is no sign-in URL on
+first start: until the token exists (fresh setup) or after it has expired,
+`dibs ingest plaud` fails immediately with an `AUTH_REQUIRED` error from
+`list_files`. Sign in once by running the server's `login` command in an
+interactive terminal on the machine that runs the poller — it needs a TTY on
+stdin/stdout, so it cannot run through `dibs ingest plaud`:
 
 ```sh
-ssh -L 8199:localhost:8199 user@host   # then run dibs ingest plaud there and open the URL locally
+npx -y @plaud-ai/mcp@0.3.15 login
 ```
 
-or sign in once on your laptop (`npx -y @plaud-ai/mcp@0.3.15` from any MCP
-client) and copy `~/.plaud/tokens-mcp.json` to the host, keeping it readable
-only by that user. `--home` (or `$DIBS_PLAUD_HOME`) points the server at a
-different `$HOME`, so a service account can keep its token store under, say,
-`/var/lib/dibs-plaud/.plaud/` without affecting the caller's own `~/.plaud`.
+It walks you through Plaud's approval flow and waits for the browser to
+redirect to its callback on `http://localhost:8199`; once approved, it writes
+the OAuth token to `~/.plaud/tokens-mcp.json` and later `dibs ingest plaud`
+runs are unattended. The same `login` command is the recovery when an
+established poller's Plaud token expires: the poller starts failing with
+`AUTH_REQUIRED`, run `login` once on that machine, and it resumes.
+
+On a headless or remote host the callback still has to reach the machine
+where you run `login`. Either forward the port while you sign in:
+
+```sh
+ssh -L 8199:localhost:8199 user@host   # then run the login command there and open the approval page locally
+```
+
+or run the `login` command once on your laptop and copy
+`~/.plaud/tokens-mcp.json` to the host, keeping it readable only by that
+user. `--home` (or `$DIBS_PLAUD_HOME`) points the server at a different
+`$HOME`, so a service account can keep its token store under, say,
+`/var/lib/dibs-plaud/.plaud/` without affecting the caller's own `~/.plaud`
+(run `login` with that same `$HOME` set, or copy the token there, so the
+poller and the token store agree).
 
 | Flag | Default | Purpose |
 |---|---|---|
