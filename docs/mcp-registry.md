@@ -26,8 +26,12 @@ Streamable HTTP; no installable package is needed. Its optional, secret
 `Authorization` header takes the complete `Bearer <token>` value described
 in the [README](../README.md#token). Approved public ideas and repo venues
 can be read without it; submitting ideas, listing your ideas, and reading
-your private or not-yet-approved ideas (author or admin only) require
-authentication.
+your private or not-yet-approved ideas require authentication. Who may read
+an idea is decided by the single read-access rule stated in
+[credit-wall-api.md](credit-wall-api.md#get-apiideasscopemine-and-get-apiideasid):
+an idea not yet approved by moderation is readable by its author or an admin
+only, while an approved private idea is also readable by an owner of a
+repository holding a standing (pending or accepted) offer for it.
 
 ## Publishing (automated)
 

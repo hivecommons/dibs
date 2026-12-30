@@ -131,7 +131,11 @@ a session even for public ideas. A private idea is readable only by its author,
 an admin, or an owner of a repository that holds a standing (pending or
 accepted) offer for it; a declined offer no longer grants access, and everyone else gets 404.
 A moderation-suppressed idea (see below) is readable only by its author and
-admins and is presented to everyone else as 404. Writes below remain
+admins and is presented to everyone else as 404. This is the single
+read-access rule for every entry layer — the HTTP detail route and the MCP
+`get_idea` tool apply the same rule (`store.Idea.ReadableBy`); the README's
+tool table and the MCP registry procedure link here rather than restate it.
+Writes below remain
 author-only even when a repo owner can read.
 
 The settlement-relevant projection of `Idea` is:
