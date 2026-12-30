@@ -45,6 +45,19 @@ func (c *logCapture) find(msg string) (slog.Record, bool) {
 	return slog.Record{}, false
 }
 
+// drop removes the first record with the message, so a later request's
+// record becomes the one find returns.
+func (c *logCapture) drop(msg string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	for i, r := range c.records {
+		if r.Message == msg {
+			c.records = append(c.records[:i], c.records[i+1:]...)
+			return
+		}
+	}
+}
+
 func recordAttr(r slog.Record, key string) string {
 	var out string
 	r.Attrs(func(a slog.Attr) bool {
@@ -96,6 +109,47 @@ func TestInternalErrorLogsCause(t *testing.T) {
 	}
 	if e := recordAttr(r, "err"); e != errBoom.Error() {
 		t.Fatalf("err attr = %q, want the underlying %q", e, errBoom.Error())
+	}
+	if id := recordAttr(r, "req_id"); id == "" {
+		t.Fatalf("req_id attr missing from record %+v", r)
+	}
+}
+
+// TestInternalErrorRequestIDMatchesBody pins the correlation contract of
+// hivecommons/dibs#873: the 500 body echoes the request ID of the log line,
+// so a user reporting the failure names exactly one log line — and two
+// failures on the same route never share an ID.
+func TestInternalErrorRequestIDMatchesBody(t *testing.T) {
+	t.Setenv("DIBS_ADMINS", "root")
+	a, mux := newAPIFixture(t)
+	withFaultStore(a, "ListAll")
+	logs := captureLogs(t)
+
+	ids := make(map[string]bool)
+	for i := 0; i < 2; i++ {
+		rec := do(t, mux, ident("root"), "GET", "/api/admin/ideas", "")
+		want500(t, rec, "admin list")
+		body := decodeBody[map[string]string](t, rec)
+		if body["error"] != "internal error" {
+			t.Fatalf("body error = %q, want internal error", body["error"])
+		}
+		id := body["request_id"]
+		if id == "" {
+			t.Fatalf("body %s has no request_id", rec.Body.String())
+		}
+		r, ok := logs.find("api internal error")
+		if !ok {
+			t.Fatalf("no api internal error record logged; got %+v", logs.records)
+		}
+		if logged := recordAttr(r, "req_id"); logged != id {
+			t.Fatalf("log req_id = %q, body request_id = %q, want equal", logged, id)
+		}
+		if ids[id] {
+			t.Fatalf("request_id %q repeated across two failures", id)
+		}
+		ids[id] = true
+		// Drop the record so the next iteration finds its own.
+		logs.drop("api internal error")
 	}
 }
 

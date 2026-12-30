@@ -57,6 +57,10 @@ API errors have shape `{"error":"message"}`. Relevant statuses are:
 | 500 | Store/internal failure |
 | 502 | Hub authentication backend unavailable |
 
+A 500 body also carries a random `request_id` (so it reads
+`{"error":"internal error","request_id":"..."}`); quoting it to an operator
+lets them match the report to the log line with the same `req_id`.
+
 Treat status codes as the primary error signal; message strings are not error
 identifiers. Routing errors such as 405 need not use the JSON error envelope.
 There is no pagination, cursor, webhook, or snapshot-consistency guarantee for

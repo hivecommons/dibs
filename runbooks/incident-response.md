@@ -20,13 +20,16 @@ is not yet known. If a recent merge is the obvious cause, go straight to
    - `metrics http` JSON lines (`method`, `route`, `status`=5xx, `count`, `avg_ms`) are
      flushed periodically and show which route groups are failing or slow.
    - `api internal error` and `intake internal error` lines carry the cause of
-     a 500 in `err`, with the `method` and `route` that failed.
+     a 500 in `err`, with the `method` and `route` that failed, and a random
+     `req_id` that the 500 body echoed as `request_id` — a user reporting the
+     failure names that ID, and it matches exactly one log line.
    - `auth hub check failed` lines carry in `err` why the Hive Hub could not
      verify a session or token: unreachable, an unexpected status, or an
      unreadable reply. The web API answers 502 `auth backend unavailable`.
    - `rate limit store failed` lines carry in `err` why an attempt could not
      be saved to `rate-limits.json`. The request was refused with 503. They
-     have a `method` and `route`, or `tool` for an MCP `submit_idea`.
+     have a `method` and `route`, or `tool` for an MCP `submit_idea`, and the
+     HTTP 503 body echoed the line's `req_id` as `request_id`.
    - `intake extraction worker failed` lines (`ext`, `err`, `timed_out`)
      record why a document upload was answered 400, so no 5xx is counted.
      `exit status 1` is usually an unreadable document; `exit status 2`,
@@ -143,8 +146,9 @@ File Storage quota, makes store writes fail:
 - Mutating routes answer 500 `internal error` while reads keep working, so
   `DibsHigh5xxRatio` is usually the first alert. The `err` of the
   `api internal error` or `intake internal error` log line carries the
-  filesystem error. Routes with a per-ideator rate limit (creating, uploading,
-  refining, editing) answer 503 instead, and the error is in the
+  filesystem error; a user report quoting the body's `request_id` matches the
+  line with the same `req_id`. Routes with a per-ideator rate limit (creating,
+  uploading, refining, editing) answer 503 instead, and the error is in the
   `rate limit store failed` line.
 - `/readyz` can stay 200: its probe creates an empty file, which may still
   succeed when there is no room for data. When it does fail, the

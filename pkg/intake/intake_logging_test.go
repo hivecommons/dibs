@@ -2,6 +2,7 @@ package intake
 
 import (
 	"context"
+	"encoding/json"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -98,6 +99,42 @@ func TestUploadUntypedErrorLogsCause(t *testing.T) {
 	}
 	if e := recordAttr(r, "err"); e == "" {
 		t.Fatalf("err attr missing from record %+v", r)
+	}
+}
+
+// TestUploadUntypedErrorRequestIDMatchesBody pins the correlation contract
+// of hivecommons/dibs#873: the 500 body echoes the request ID of the log
+// line, so a user reporting the failure names exactly one log line.
+func TestUploadUntypedErrorRequestIDMatchesBody(t *testing.T) {
+	sttServer(t, func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte("not json"))
+	})
+	logs := captureLogs(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/intake", HandleUpload)
+
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, uploadRequest(t, "idea.wav", []byte(wavHeader)))
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("status = %d, want 500; body %s", rec.Code, rec.Body.String())
+	}
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	if body["error"] != "intake failed" {
+		t.Fatalf("body error = %q, want intake failed", body["error"])
+	}
+	id := body["request_id"]
+	if id == "" {
+		t.Fatalf("body %s has no request_id", rec.Body.String())
+	}
+	r, ok := logs.find("intake internal error")
+	if !ok {
+		t.Fatalf("no intake internal error record logged; got %+v", logs.records)
+	}
+	if logged := recordAttr(r, "req_id"); logged != id {
+		t.Fatalf("log req_id = %q, body request_id = %q, want equal", logged, id)
 	}
 }
 

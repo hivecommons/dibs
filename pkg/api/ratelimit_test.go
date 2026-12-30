@@ -187,6 +187,37 @@ func TestRateLimitStoreFailureRefusesWork(t *testing.T) {
 	}
 }
 
+// TestRateLimitStoreFailureRequestIDMatchesBody pins the correlation
+// contract of hivecommons/dibs#873 for the 503 refusal: the body echoes
+// the request ID of the `rate limit store failed` log line.
+func TestRateLimitStoreFailureRequestIDMatchesBody(t *testing.T) {
+	_, mux, dir := limitedFixture(t)
+	if err := os.Remove(dir); err != nil {
+		t.Fatal(err)
+	}
+	logs := captureLogs(t)
+
+	rec := do(t, mux, ident("bob"), "POST", "/api/ideas", `{"title":"T","body":"B","visibility":"private"}`)
+	if rec.Code != http.StatusServiceUnavailable {
+		t.Fatalf("create = %d: %s, want a 503", rec.Code, rec.Body.String())
+	}
+	body := decodeBody[map[string]string](t, rec)
+	id := body["request_id"]
+	if id == "" {
+		t.Fatalf("body %s has no request_id", rec.Body.String())
+	}
+	r, ok := logs.find("rate limit store failed")
+	if !ok {
+		t.Fatalf("no rate limit store failed record logged; got %+v", logs.records)
+	}
+	if m := recordAttr(r, "method"); m != http.MethodPost {
+		t.Fatalf("method attr = %q, want POST", m)
+	}
+	if logged := recordAttr(r, "req_id"); logged != id {
+		t.Fatalf("log req_id = %q, body request_id = %q, want equal", logged, id)
+	}
+}
+
 func TestNewFromDepsWiresLimiter(t *testing.T) {
 	if a := NewFromDeps(deps.Deps{}); a.Limiter != nil {
 		t.Fatal("nil limiter became a non-nil interface")

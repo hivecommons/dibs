@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"github.com/hivecommons/dibs/pkg/ratelimit"
+	"github.com/hivecommons/dibs/pkg/reqid"
 )
 
 // limited charges one attempt at op to the caller before next runs, so a
@@ -27,14 +28,17 @@ func (a *API) reserve(r *http.Request, op ratelimit.Op) error {
 }
 
 // writeRateLimitError answers a refusal from reserve and reports whether err
-// was one; any other error (or nil) is left to the caller.
+// was one; any other error (or nil) is left to the caller. A failed store
+// logs its cause under a fresh request ID, echoed in the 503 body so a user
+// report maps to that log line (hivecommons/dibs#873).
 func writeRateLimitError(w http.ResponseWriter, r *http.Request, err error) bool {
 	rej := ratelimit.RejectionFor(err)
 	if rej == nil {
 		return false
 	}
 	if rej.Status == http.StatusServiceUnavailable {
-		slog.Error("rate limit store failed", "method", r.Method, "route", r.Pattern, "err", err)
+		rej.RequestID = reqid.New()
+		slog.Error("rate limit store failed", "method", r.Method, "route", r.Pattern, "req_id", rej.RequestID, "err", err)
 	}
 	rej.Write(w)
 	return true

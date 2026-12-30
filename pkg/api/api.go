@@ -21,6 +21,7 @@ import (
 	"github.com/hivecommons/dibs/pkg/notify"
 	"github.com/hivecommons/dibs/pkg/ratelimit"
 	"github.com/hivecommons/dibs/pkg/registry"
+	"github.com/hivecommons/dibs/pkg/reqid"
 	"github.com/hivecommons/dibs/pkg/store"
 )
 
@@ -108,13 +109,22 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	writeJSON(w, status, map[string]string{"error": msg})
 }
 
+// writeErrorWithID writes an error body that echoes a request ID, so the
+// user who saw it can name the log line that carries the same ID.
+func writeErrorWithID(w http.ResponseWriter, status int, msg, requestID string) {
+	writeJSON(w, status, map[string]string{"error": msg, "request_id": requestID})
+}
+
 // internalError records why a handler failed — the underlying error with
 // the request method and route pattern (the pattern, never the raw path,
-// so a private idea ID cannot reach the log) — then writes the same fixed
-// 500 body these sites have always returned (hivecommons/dibs#762).
+// so a private idea ID cannot reach the log) and a fresh request ID —
+// then writes the same fixed 500 message these sites have always returned
+// (hivecommons/dibs#762), now carrying that ID so a user report maps to
+// this log line (hivecommons/dibs#873).
 func internalError(w http.ResponseWriter, r *http.Request, err error) {
-	slog.Error("api internal error", "method", r.Method, "route", r.Pattern, "err", err)
-	writeError(w, http.StatusInternalServerError, "internal error")
+	id := reqid.New()
+	slog.Error("api internal error", "method", r.Method, "route", r.Pattern, "req_id", id, "err", err)
+	writeErrorWithID(w, http.StatusInternalServerError, "internal error", id)
 }
 
 // writeStoreError writes a store error's HTTP response, mapping it exactly

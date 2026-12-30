@@ -233,6 +233,39 @@ func TestBudgetsFromEnv(t *testing.T) {
 	}
 }
 
+// TestRejectionWriteEchoesRequestID pins the body contract of
+// hivecommons/dibs#873: a rejection carrying a RequestID (the 503
+// store-failure refusal) echoes it, while one without (a 429 exhausted
+// budget, which is not logged and has nothing to reference) keeps the
+// plain error body these answers have always had.
+func TestRejectionWriteEchoesRequestID(t *testing.T) {
+	rec := httptest.NewRecorder()
+	(&Rejection{Status: http.StatusServiceUnavailable, Message: "m", RequestID: "abc123def456"}).Write(rec)
+	body := decodeJSON(t, rec)
+	if body["request_id"] != "abc123def456" || body["error"] != "m" {
+		t.Fatalf("503 body = %v, want error m and request_id abc123def456", body)
+	}
+
+	rec = httptest.NewRecorder()
+	(&Rejection{Status: http.StatusTooManyRequests, Message: "m"}).Write(rec)
+	body = decodeJSON(t, rec)
+	if _, ok := body["request_id"]; ok {
+		t.Fatalf("429 body = %v, want no request_id", body)
+	}
+	if body["error"] != "m" {
+		t.Fatalf("429 body = %v, want error m", body)
+	}
+}
+
+func decodeJSON(t *testing.T, rec *httptest.ResponseRecorder) map[string]string {
+	t.Helper()
+	var body map[string]string
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatalf("decode %q: %v", rec.Body.String(), err)
+	}
+	return body
+}
+
 func TestRejectionForLimitedRoundsUp(t *testing.T) {
 	for _, tc := range []struct {
 		wait   time.Duration

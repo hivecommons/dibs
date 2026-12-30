@@ -20,6 +20,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/hivecommons/dibs/pkg/envutil"
+	"github.com/hivecommons/dibs/pkg/reqid"
 )
 
 const (
@@ -399,10 +400,12 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 
 // internalError records why an intake handler failed — the underlying error
 // with the request method and route pattern (the pattern, never the raw
-// path, so a recording session ID cannot reach the log) — then writes the
-// same fixed 500 body these sites have always returned
-// (hivecommons/dibs#762).
+// path, so a recording session ID cannot reach the log) and a fresh
+// request ID — then writes the same fixed 500 message these sites have
+// always returned (hivecommons/dibs#762), now carrying that ID so a user
+// report maps to this log line (hivecommons/dibs#873).
 func internalError(w http.ResponseWriter, r *http.Request, err error) {
-	slog.Error("intake internal error", "method", r.Method, "route", r.Pattern, "err", err)
-	writeError(w, http.StatusInternalServerError, "intake failed")
+	id := reqid.New()
+	slog.Error("intake internal error", "method", r.Method, "route", r.Pattern, "req_id", id, "err", err)
+	writeJSON(w, http.StatusInternalServerError, map[string]string{"error": "intake failed", "request_id": id})
 }

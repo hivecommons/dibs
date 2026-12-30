@@ -120,6 +120,11 @@ type Rejection struct {
 	// RetryAfter is the Retry-After header in seconds (0 omits it).
 	RetryAfter int
 	Message    string
+	// RequestID, when set, is echoed in the body so a refusal can be
+	// matched to the log line that carries the same ID. Only the
+	// store-failure (503) refusal sets it; an exhausted budget is not
+	// logged, so it has nothing to reference.
+	RequestID string
 }
 
 // Write sends the rejection as a JSON error.
@@ -129,7 +134,11 @@ func (rej *Rejection) Write(w http.ResponseWriter) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(rej.Status)
-	_ = json.NewEncoder(w).Encode(map[string]string{"error": rej.Message})
+	body := map[string]string{"error": rej.Message}
+	if rej.RequestID != "" {
+		body["request_id"] = rej.RequestID
+	}
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 // RejectionFor maps an error from Reserve to its HTTP answer: 429 for an
