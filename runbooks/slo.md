@@ -51,6 +51,9 @@ extraction worker itself; see
 [incident-response.md section 11](incident-response.md#11-intake-extraction-failures)).
 Notification delivery: `dibs_notifications_total{kind,outcome}` — any
 `outcome="error"` increase is a notification a recipient never received.
+Store durability: `dibs_store_rollback_failures_total` — any increase means
+a rollback after a failed index write could not restore the idea file, so
+memory and disk stay divergent (and `/readyz` fails) until a restart.
 
 ## Measuring from logs
 

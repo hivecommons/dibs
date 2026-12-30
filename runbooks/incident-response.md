@@ -377,3 +377,38 @@ trace was a Warn line with no identifier.
 4. Dropped notifications are not replayed — once the volume is writable
    again, confirm `outcome="error"` stops increasing, and tell the affected
    users what they missed (the idea IDs from step 2).
+
+## 13. Store rollback alert
+
+For `DibsStoreRollbackFailed`. Every store mutation writes the idea file
+first and `index.json` second; when the index write fails, the store rewinds
+its in-memory index and undoes the idea-file change so the error returned to
+the client is truthful. That undo is best-effort, and the faulting data
+volume that made the index write fail (EIO, ENOSPC, an NFS hiccup) is
+exactly what makes the undo fail too. Since issue #856 such a double failure
+is counted (`dibs_store_rollback_failures_total`) and marks the store
+degraded: `/readyz` fails — so `DibsReadyzFailing` (critical) fires alongside
+this alert — until the pod restarts and reconcile re-aligns memory with
+disk.
+
+1. Confirm with the counter and the Error lines, which carry the idea ID:
+
+   ```sh
+   kubectl -n dibs logs deploy/dibs --since=1h \
+     | jq -c 'select(.msg == "store rollback failed") | {idea_id, err}'
+   ```
+
+2. What diverged: the in-memory index was rewound while the idea file on
+   disk kept the change the client was told failed. A create whose undo
+   failed resurfaces after the restart (reconcile adopts the orphaned
+   file); a delete whose undo failed completes at the restart (reconcile
+   prunes the index row whose file is gone). Until then, `Get` answers from
+   the divergent pair: `ErrNotFound` for the "failed" create, or the new
+   content for the "failed" update.
+3. Typical cause is the data volume — work
+   [section 8](#8-data-volume-full) first; the same fault that broke the
+   index write broke the rollback.
+4. Recovery is a restart: `kubectl -n dibs rollout restart deploy/dibs`.
+   Startup reconcile clears the degraded state. Afterwards check the ideas
+   from step 2: a create the client retried may have left a duplicate, and
+   a delete the client was told failed is now permanent.

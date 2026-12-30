@@ -286,6 +286,7 @@ func TestMetricsHandler(t *testing.T) {
 		"# TYPE dibs_background_job_last_success_timestamp_seconds gauge",
 		"# TYPE dibs_match_llm_calls_total counter",
 		"# TYPE dibs_notifications_total counter",
+		"# TYPE dibs_store_rollback_failures_total counter",
 		`dibs_rate_limited_total{operation="create"}`,
 	} {
 		if !strings.Contains(out, want) {

@@ -403,6 +403,7 @@ endpoint is not reachable from the public host. Metrics:
 `dibs_match_llm_calls_total{op,outcome}`,
 `dibs_intake_extraction_total{outcome}` (`ok`, `unparsable` for an unreadable document, `worker_error` for an extraction-worker failure),
 `dibs_notifications_total{kind,outcome}`,
+`dibs_store_rollback_failures_total`,
 `dibs_rate_limited_total{operation}`,
 `dibs_moderation_queue_ideas{state}` (gauge, `state` is `flagged` or `pending`) and
 `dibs_moderation_oldest_pending_timestamp_seconds` (gauge).
@@ -414,6 +415,14 @@ notification was rolled back and the recipient never received it while the
 request still succeeded — every series is emitted from process start (zero
 when unseen), so `increase(dibs_notifications_total{outcome="error"}[10m])`
 is the drop signal the `DibsNotificationsDropped` alert watches.
+
+`dibs_store_rollback_failures_total` counts idea-file rollbacks after a
+failed index write that could not restore the previous on-disk state
+(issue #856). Each increment also marks the store degraded, so `/readyz`
+fails until a restart reconciles memory with disk; the counter is emitted
+from process start (zero when unseen), and
+`increase(dibs_store_rollback_failures_total[10m])` is the signal the
+`DibsStoreRollbackFailed` alert watches.
 
 The two `dibs_moderation_*` gauges are read from the idea store on every
 scrape, so they are right after a restart. Both are left out when the store
