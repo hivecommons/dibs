@@ -36,6 +36,22 @@ const (
 	chunkIDBytes     = 16
 	// finishBodyLimit bounds the small JSON body of a start/finish request.
 	finishBodyLimit = 4 << 10
+	// DefaultChunkReadTimeout bounds the body read of one chunk PUT. It keeps
+	// the per-byte budget of DefaultUploadReadTimeout (5 minutes for ~26 MiB)
+	// with ample slack: two minutes for a 2 MiB slice is ~140 kbit/s, far
+	// slower than any link that can stream the recorder's audio, and still
+	// hopeless for a one-byte trickle.
+	DefaultChunkReadTimeout = 2 * time.Minute
+	// DefaultChunkStartReadTimeout bounds the read of the tiny JSON body of a
+	// start request (at most finishBodyLimit).
+	DefaultChunkStartReadTimeout = 10 * time.Second
+)
+
+// chunkReadTimeout and chunkStartReadTimeout are the defaults above unless a
+// test shortens them.
+var (
+	chunkReadTimeout      = DefaultChunkReadTimeout
+	chunkStartReadTimeout = DefaultChunkStartReadTimeout
 )
 
 // AudioFile maps a MediaRecorder mimeType (parameters such as ";codecs=opus"
@@ -115,6 +131,7 @@ func lookupChunkSession(id string) *chunkSession {
 
 // HandleChunkStart opens a recording session. Body: {"mime_type": "..."}.
 func HandleChunkStart(w http.ResponseWriter, r *http.Request) {
+	boundBodyRead(w, chunkStartReadTimeout)
 	var req struct {
 		MimeType string `json:"mime_type"`
 	}
@@ -161,6 +178,9 @@ func HandleChunkStart(w http.ResponseWriter, r *http.Request) {
 // accepted as a no-op (a retry after a lost response), a different body for a
 // stored index is a 409, and a gap is a 409 that names the index to send.
 func HandleChunkPut(w http.ResponseWriter, r *http.Request) {
+	// Bound the body read before anything else: many PUTs may target one
+	// session at once, and each reads its body before taking s.mu.
+	boundBodyRead(w, chunkReadTimeout)
 	s := lookupChunkSession(r.PathValue("id"))
 	if s == nil {
 		writeError(w, http.StatusNotFound, "recording session not found or expired")

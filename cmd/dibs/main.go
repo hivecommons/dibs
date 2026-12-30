@@ -67,7 +67,7 @@ const (
 // responses, and Go cancels the request context when a server-wide
 // ReadTimeout expires mid-handler, which would cut every MCP stream off at
 // the deadline. Routes that read a large body bound that read themselves
-// (see intake.HandleUpload).
+// (see intake.HandleUpload and the chunked audio handlers).
 func newHTTPServer(addr string, handler http.Handler) *http.Server {
 	return &http.Server{
 		Addr:              addr,

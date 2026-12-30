@@ -65,6 +65,18 @@ const (
 // uploadReadTimeout is DefaultUploadReadTimeout unless a test shortens it.
 var uploadReadTimeout = DefaultUploadReadTimeout
 
+// boundBodyRead sets a read deadline d from now on the connection serving w,
+// so a client that trickles its request body cannot hold the handler open
+// indefinitely: http.MaxBytesReader caps the bytes, not the time, and the
+// http.Server has no global ReadTimeout (/mcp streams SSE). Every intake
+// route that reads a body calls it before reading. ErrNotSupported
+// (httptest.ResponseRecorder, wrappers without Unwrap) only means the
+// deadline cannot be applied here; the caller's byte cap still holds, so the
+// request proceeds unbounded in time rather than failing.
+func boundBodyRead(w http.ResponseWriter, d time.Duration) {
+	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(d))
+}
+
 var (
 	DocumentExts = map[string]bool{".txt": true, ".md": true, ".html": true, ".htm": true, ".pdf": true, ".docx": true, ".rtf": true}
 	AudioExts    = map[string]bool{".mp3": true, ".m4a": true, ".wav": true, ".ogg": true, ".webm": true, ".mp4": true, ".flac": true}
@@ -103,11 +115,7 @@ func HandleConfig(w http.ResponseWriter, r *http.Request) {
 
 func HandleUpload(w http.ResponseWriter, r *http.Request) {
 	limit := MaxUploadBytes()
-	// ErrNotSupported (httptest.ResponseRecorder, wrappers without Unwrap)
-	// only means the deadline cannot be applied here; the byte cap below
-	// still holds, so the upload proceeds unbounded in time rather than
-	// failing.
-	_ = http.NewResponseController(w).SetReadDeadline(time.Now().Add(uploadReadTimeout))
+	boundBodyRead(w, uploadReadTimeout)
 	r.Body = http.MaxBytesReader(w, r.Body, limit+1024*1024)
 	if err := r.ParseMultipartForm(limit); err != nil {
 		var mbe *http.MaxBytesError
