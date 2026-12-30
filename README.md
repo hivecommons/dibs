@@ -355,6 +355,12 @@ expects it. The ingest commands submit to `https://dibs.hivecommons.dev` by
 default (`--server` or `$DIBS_URL` to change it) and read your hub token from
 `$DIBS_TOKEN` (see [Token](#token)).
 
+Each poller has one further prerequisite: `dibs ingest plaud` also needs
+Node.js (its Plaud MCP server is launched with `npx`, see
+[Capture voice notes from a Plaud recorder](#capture-voice-notes-from-a-plaud-recorder)),
+while `dibs ingest wisprflow` needs only the `sqlite3` CLI, which ships with
+macOS.
+
 ## Capture voice notes from a Plaud recorder
 
 `dibs ingest plaud` turns Plaud Note / Note Pro recordings into private draft
@@ -363,6 +369,10 @@ official, free Plaud MCP server (`npx -y @plaud-ai/mcp@0.3.15`, over stdio),
 lists recordings since its cursor, fetches each one's Plaud summary and
 transcript, and submits them with the `submit_idea` tool (tags `plaud,voice-note`).
 It needs the `dibs` binary; see [Install the `dibs` CLI](#install-the-dibs-cli).
+Starting the MCP server spawns `npx`, which fetches and runs the server
+package, so the machine running the poller also needs Node.js (npm) installed;
+without it the command fails with
+`exec: "npx": executable file not found in $PATH`.
 
 The flow is: record on the Plaud → the Plaud app uploads and transcribes it →
 `dibs ingest plaud` (one pass, or a poller) → a private draft idea appears in
@@ -480,6 +490,16 @@ launchd (`~/Library/LaunchAgents/dev.hivecommons.dibs-plaud.plist`, load with
   <key>StartInterval</key><integer>900</integer>
 </dict></plist>
 ```
+
+Neither cron nor launchd reads your shell profile, so the `PATH` the poller
+runs with is only what the plist (or cron's default) provides, and it must
+include the directory `npx` lives in. The `PATH` in the example above covers
+system and Homebrew Node installs; an nvm-installed Node sits elsewhere
+(`~/.nvm/versions/node/<version>/bin`), so add that directory to the plist's
+`PATH` (tilde does not expand there — spell out `/Users/<you>/...`) or
+symlink `npx` into `/usr/local/bin`. Without it a poller that works in your
+shell fails unattended in `~/.dibs/plaud.log` with the same
+`exec: "npx": executable file not found in $PATH` error.
 
 ## Capture ideas dictated with Wispr Flow
 
