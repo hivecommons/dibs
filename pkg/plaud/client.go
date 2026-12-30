@@ -45,8 +45,12 @@ func Connect(ctx context.Context, t mcpsdk.Transport) (*Client, error) {
 }
 
 // Dial spawns command (split on whitespace; no shell quoting) and connects
-// to it over stdin/stdout. The server's stderr is forwarded to stderr, which
-// is how Plaud's sign-in URL reaches the user on the first run. The child
+// to it over stdin/stdout. The server's stderr is forwarded to stderr so its
+// diagnostics reach the user; with @plaud-ai/mcp 0.3.15 that includes the
+// AUTH_REQUIRED error the server answers list_files with when its Plaud
+// login is missing or expired (the user then signs in by running the
+// server's own `login` command in an interactive terminal; see the README's
+// "First run: Plaud sign-in"). The child
 // gets an allowlisted environment (see ChildEnv), not the caller's: the
 // server is a third-party package fetched from the registry on every start
 // and has no use for the hub bearer token or anything else the caller's
