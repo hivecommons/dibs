@@ -11,11 +11,14 @@ and `contributeURL` are optional because the hub omits them when empty.
 **Status: not yet recorded.** Today both files are hand-written to the shape
 the clients decode, so the gate checks Dibs against itself; recording from a
 real hub is pending (tracked by #835). Re-record with
-`hack/record-hub-fixtures.sh` against a hub build — it rewrites whoami's
-`email`, `display_name` and `avatar_url` to placeholders, and
-`TestFixtures_Anonymised` fails a recording that bypassed the script — then
-review the diff for anything else identifying (real owners, hive names) before
-committing. Record under a session whose user owns a feed repo when you can:
-`TestFixtures_DecodeThroughClients` byte-asserts `owner` against the whoami
-`username` for that user's entries, pinning the normalization the hub
-guarantees both endpoints share.
+`hack/record-hub-fixtures.sh` against a hub build — it rewrites every
+identifying field to placeholders (whoami's `username`, `display_name`,
+`email` and `avatar_url`; the feed's `owner` logins, `hiveID`s and
+`contributeURL` hive hosts), and `TestFixtures_Anonymised` fails a recording
+that bypassed the script — then review the diff for anything else identifying:
+`repoID`, `description` and the `contributeURL` path carry public repo content
+and stay verbatim. Record under a session whose user owns a feed repo when you
+can: the script byte-asserts the session user's `owner` against the whoami
+`username` (both go through the hub's shared stable-key normalization) before
+rewriting them to the same placeholder, and `TestFixtures_DecodeThroughClients`
+pins that the two stayed in step.

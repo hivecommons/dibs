@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -122,14 +124,32 @@ func TestFixtures_KeysMatchHubContract(t *testing.T) {
 	}
 }
 
+// The placeholders hack/record-hub-fixtures.sh rewrites every identifying
+// field to. Keep them in sync with that script's jq programs: a recording
+// that bypassed the script leaves a real value here and fails the test.
+var (
+	whoamiPlaceholders = map[string]string{
+		"username":     "user",
+		"display_name": "Recorded User",
+		"email":        "user@example.com",
+		"avatar_url":   "https://github.com/user.png",
+	}
+	// Feed owners become "user" for the session user's entries (whoami's
+	// username placeholder) and owner-<n> for everyone else's; hiveIDs all
+	// become hive-<n>.
+	ownerPlaceholderRe  = regexp.MustCompile(`^(user|owner-[0-9]+)$`)
+	hiveIDPlaceholderRe = regexp.MustCompile(`^hive-[0-9]+$`)
+)
+
 // TestFixtures_Anonymised keeps the recording workflow's anonymisation rule
 // (#835: no real user, email, avatar or hive names in the repository)
-// structural on the whoami side, where the personal fields live:
-// hack/record-hub-fixtures.sh rewrites email, display_name and avatar_url to
-// placeholders as it records, and this fails a recording that bypassed the
-// script. The repos feed cannot carry personal fields at all —
-// TestFixtures_KeysMatchHubContract rejects every key outside the five
-// contract keys.
+// structural on both endpoints. Every whoami field identifies the session
+// user, and every feed entry carries an owner login and a hiveID, so
+// hack/record-hub-fixtures.sh rewrites all of them — plus the contributeURL
+// hive host — to placeholders as it records, and this fails a recording that
+// bypassed the script. repoID, description and the contributeURL path carry
+// public repo content the script keeps verbatim; review those in the diff
+// before committing a re-record.
 func TestFixtures_Anonymised(t *testing.T) {
 	raw, err := os.ReadFile("testdata/whoami.json")
 	if err != nil {
@@ -139,11 +159,33 @@ func TestFixtures_Anonymised(t *testing.T) {
 	if err := json.Unmarshal(raw, &who); err != nil {
 		t.Fatal(err)
 	}
-	if email, _ := who["email"].(string); email != "" && !strings.HasSuffix(email, "@example.com") {
-		t.Errorf("whoami email %q is not an @example.com placeholder; real addresses must not land in the repo", email)
+	for k, want := range whoamiPlaceholders {
+		if got, _ := who[k].(string); got != want {
+			t.Errorf("whoami %s = %q, want the script's placeholder %q; real values must not land in the repo", k, got, want)
+		}
 	}
-	if av, _ := who["avatar_url"].(string); strings.Contains(av, "githubusercontent.com") {
-		t.Errorf("whoami avatar_url %q looks like a real GitHub avatar CDN URL; rewrite it to a placeholder", av)
+
+	raw, err = os.ReadFile("testdata/dibs-repos.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var repos []map[string]any
+	if err := json.Unmarshal(raw, &repos); err != nil {
+		t.Fatal(err)
+	}
+	for _, r := range repos {
+		if owner, _ := r["owner"].(string); !ownerPlaceholderRe.MatchString(owner) {
+			t.Errorf("repo %v owner %q is not a placeholder; the script rewrites owner logins (the session user's entries to %q, everyone else's to owner-<n>)", r["repoID"], owner, whoamiPlaceholders["username"])
+		}
+		if hiveID, _ := r["hiveID"].(string); !hiveIDPlaceholderRe.MatchString(hiveID) {
+			t.Errorf("repo %v hiveID %q is not a hive-<n> placeholder; real hive names must not land in the repo", r["repoID"], hiveID)
+		}
+		if cu, _ := r["contributeURL"].(string); cu != "" {
+			u, err := url.Parse(cu)
+			if err != nil || !strings.HasSuffix(u.Host, ".example.com") {
+				t.Errorf("repo %v contributeURL %q is not on a *.example.com placeholder host; the script moves it to the matching placeholder hive host", r["repoID"], cu)
+			}
+		}
 	}
 }
 
@@ -190,7 +232,12 @@ func TestFixtures_DecodeThroughClients(t *testing.T) {
 	// case-insensitive (pkg/api matches rp.Owner with strings.EqualFold), so
 	// a divergence would still pair the repos here while breaking the byte
 	// identity the hub guarantees. Entries owned by other users say nothing
-	// about this session, so only the matching entries are pinned.
+	// about this session, so only the matching entries are pinned. On
+	// anonymised fixtures both sides are the script's "user" placeholder, so
+	// what this pins is that hack/record-hub-fixtures.sh rewrote them
+	// consistently; the real-value form of the guarantee is enforced at
+	// record time, where the real values still exist (the script aborts on a
+	// case-diverging owner).
 	for _, rp := range repos {
 		if strings.EqualFold(rp.Owner, id.Username) && rp.Owner != id.Username {
 			t.Errorf("repo %s owner %q differs from whoami username %q: the hub normalizes both through the same stable-key pass, so they must be byte-identical", rp.RepoID, rp.Owner, id.Username)

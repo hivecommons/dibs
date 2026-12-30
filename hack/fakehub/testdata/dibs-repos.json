@@ -1,4 +1,16 @@
 [
-  {"repoID": "kubestellar/kubestellar", "hiveID": "hive-ks", "owner": "dev", "description": "Multi-cluster configuration management", "contributeURL": "https://hive-ks.example.com/contribute"},
-  {"repoID": "kubestellar/dibs", "hiveID": "hive-ks", "owner": "dev", "description": "A marketplace of ideas", "contributeURL": "https://hive-ks.example.com/contribute"}
+  {
+    "repoID": "kubestellar/kubestellar",
+    "hiveID": "hive-1",
+    "owner": "user",
+    "description": "Multi-cluster configuration management",
+    "contributeURL": "https://hive-1.example.com/contribute"
+  },
+  {
+    "repoID": "kubestellar/dibs",
+    "hiveID": "hive-1",
+    "owner": "user",
+    "description": "A marketplace of ideas",
+    "contributeURL": "https://hive-1.example.com/contribute"
+  }
 ]
