@@ -32,6 +32,10 @@ unsigned commits will not pass CI.
    - Total coverage (`go tool cover -func=coverage.out`) is at least 97%.
      The floor is enforced by the `Coverage summary` step in
      `.github/workflows/ci.yml`; when it is ratcheted, update this line too.
+   - Every function is at least 75% covered (the aggregate floor alone can
+     hide a single function regressing). Functions reviewed below that floor
+     are exempt, with reasons, in the same step; when the floor is ratcheted
+     or an exemption clears, update this line too.
    - The `go` version in `go.mod` matches the `golang:` tag in the `Dockerfile`.
 4. Open a PR with a clear description. Prow manages approvals via
    `/lgtm` and `/approve`.

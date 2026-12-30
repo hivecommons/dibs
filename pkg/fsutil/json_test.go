@@ -158,11 +158,60 @@ func TestAtomicWriteFileSyncErrors(t *testing.T) {
 	})
 }
 
+func TestAtomicWriteFileWriteCloseErrors(t *testing.T) {
+	boom := errors.New("boom")
+	origWrite, origClose := writeFile, closeFile
+	t.Cleanup(func() { writeFile, closeFile = origWrite, origClose })
+
+	t.Run("write error preserves existing file", func(t *testing.T) {
+		writeFile, closeFile = func(*os.File, []byte) (int, error) { return 0, boom }, origClose
+		dir := t.TempDir()
+		path := filepath.Join(dir, "x.json")
+		if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := AtomicWriteFile(path, []byte("new"))
+		if err == nil || !strings.HasPrefix(err.Error(), "writing temp file:") || !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want wrapped writing temp file error", err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != "original" {
+			t.Fatalf("original file = %q, err = %v", got, err)
+		}
+		assertNoTempFiles(t, dir)
+	})
+	t.Run("close error preserves existing file", func(t *testing.T) {
+		writeFile, closeFile = origWrite, func(*os.File) error { return boom }
+		dir := t.TempDir()
+		path := filepath.Join(dir, "x.json")
+		if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		err := AtomicWriteFile(path, []byte("new"))
+		if err == nil || !strings.HasPrefix(err.Error(), "closing temp file:") || !errors.Is(err, boom) {
+			t.Fatalf("err = %v, want wrapped closing temp file error", err)
+		}
+		if got, err := os.ReadFile(path); err != nil || string(got) != "original" {
+			t.Fatalf("original file = %q, err = %v", got, err)
+		}
+		assertNoTempFiles(t, dir)
+	})
+}
+
 func TestSyncDir(t *testing.T) {
 	if err := syncDir(t.TempDir()); err != nil {
 		t.Fatal(err)
 	}
 	if err := syncDir(filepath.Join(t.TempDir(), "missing")); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("err = %v, want not exist", err)
+	}
+}
+
+func TestSyncDirSyncError(t *testing.T) {
+	boom := errors.New("boom")
+	origDirSync := dirSync
+	t.Cleanup(func() { dirSync = origDirSync })
+	dirSync = func(*os.File) error { return boom }
+	if err := syncDir(t.TempDir()); !errors.Is(err, boom) {
+		t.Fatalf("err = %v, want wrapped sync error", err)
 	}
 }

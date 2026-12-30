@@ -117,13 +117,56 @@ jobs:
         run: |
           total=$(go tool cover -func=coverage.out | awk '/^total:/ {sub("%","",$3); print $3}')
           echo "total coverage: ${total}%"
+          # Per-function floor (#859): the aggregate total can stay green while
+          # a single function regresses, so every function must also clear its
+          # own floor. Functions reviewed below the floor are exempt by
+          # <file>:<func> below, each with a reason; bring one above the floor
+          # and remove its entry — that is the ratchet. Floor rationale: main
+          # measured 75.0% as its least-covered non-exempt function at #859.
+          func_floor=75
+          module=$(go list -m)
+          exempt="hack/fakehub/main.go:main cmd/dibs/main.go:main pkg/ingest/ingest.go:Unwrap pkg/intake/worker.go:applyWorkerLimits"
+          # Exemption reasons (reviewed 2026-12-30, #859):
+          #   hack/fakehub/main.go:main             — test-harness wiring binary
+          #   cmd/dibs/main.go:main                 — CLI wiring; logic lives in covered packages
+          #   pkg/ingest/ingest.go:Unwrap           — one-line errors.Is forwarding
+          #   pkg/intake/worker.go:applyWorkerLimits — RLIMIT_* fallback branches need process limits
+          perfunc() {
+            go tool cover -func=coverage.out | awk -v m="$module" -v floor="$func_floor" -v ex=" $exempt " "$@"
+          }
+          func_min=$(perfunc '
+            /^total:/ { next }
+            {
+              file = $1; sub(/:[0-9]+:$/, "", file)
+              key = substr(file, length(m) + 2) ":" $2
+              if (index(ex, " " key " ")) { next }
+              pct = $3; sub(/%$/, "", pct)
+              if (min == "" || pct + 0 < min + 0) { min = pct + 0 }
+            }
+            END { print min }')
+          violators=$(perfunc '
+            /^total:/ { next }
+            {
+              file = $1; sub(/:[0-9]+:$/, "", file)
+              key = substr(file, length(m) + 2) ":" $2
+              if (index(ex, " " key " ")) { next }
+              pct = $3; sub(/%$/, "", pct)
+              if (pct + 0 < floor) { print key, pct "%" }
+            }')
           {
             echo "### Go coverage (\`-coverpkg=./...\`): ${total}%"
+            echo
+            echo "least-covered non-exempt function: ${func_min}% (per-function floor ${func_floor}%)"
             echo
             echo '```'
             go tool cover -func=coverage.out | sort -k3 -n | head -25
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$violators" ]; then
+            echo "functions below per-function floor ${func_floor}% (fix or review-exempt in .github/workflows/ci.yml):"
+            echo "$violators"
+            exit 1
+          fi
           # Floor: main measured 98.4–98.6% with -coverpkg=./... over runs 38396714441..38722506418; keep ~1.5–2 points below and ratchet up.
           awk -v t="$total" 'BEGIN { if (t+0 < 97) { print "coverage " t "% is below floor 97%"; exit 1 } }'
       - name: Upload coverage profile
