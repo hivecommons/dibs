@@ -79,3 +79,58 @@ jobs:
             echo "::warning title=builder toolchain lag::$msg"; exit 0
           fi
           echo "::error title=builder toolchain lag::$msg"; exit 1
+
+  deploy-pin-lag:
+    # deploy/ pins third-party images as tag@digest (busybox in the backup pod
+    # and index-reset job, alpine/kubectl in the autodeploy CronJob). Dependabot's
+    # docker ecosystem cannot see Kubernetes manifests and pin-bump.yml only
+    # repins the dibs image, so without this job a repointed tag (upstream
+    # rebuild or fix) would silently never reach these pins (#853). Like
+    # builder-lag above, it fails on main and on the cron but only warns on
+    # pull requests, which did not cause the drift.
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Compare pinned deploy image digests with their tags upstream
+        run: |
+          set -euo pipefail
+          # Every tag@digest image pin under deploy/. Digest-only pins (the
+          # dibs image in deployment.yaml) are repinned by pin-bump.yml and
+          # have no tag to compare, so they do not match.
+          mapfile -t pins < <(grep -rhoE 'image: [^[:space:]]+:[^[:space:]@]+@sha256:[0-9a-f]{64}' \
+            deploy --include='*.yaml' | sed 's/^image: //' | sort -u)
+          [ ${#pins[@]} -gt 0 ] || { echo "::error::no tag@digest image pins found under deploy/ — the matcher or the manifests drifted"; exit 1; }
+          fail=0
+          for pin in "${pins[@]}"; do
+            image=${pin%@sha256:*}
+            pinned=${pin##*@sha256:}
+            case $image in
+              docker.io/*) ref=${image#docker.io/} ;;
+              *) echo "::notice::$image is not on docker.io; skipping (extend this job if the pin needs watching)"; continue ;;
+            esac
+            tag=${ref##*:}
+            repo=${ref%:*}
+            case $repo in */*) ;; *) repo=library/$repo ;; esac
+            if ! token=$(curl -fsSL "https://auth.docker.io/token?service=registry.docker.io&scope=repository:${repo}:pull" | jq -r .token); then
+              echo "::error::no anonymous pull token for $repo"; fail=1; continue
+            fi
+            if ! current=$(curl -fsSI -H "Authorization: Bearer $token" \
+                -H 'Accept: application/vnd.oci.image.index.v1+json,application/vnd.docker.distribution.manifest.list.v2+json' \
+                "https://registry-1.docker.io/v2/${repo}/manifests/${tag}" \
+                | tr -d '\r' | sed -nE 's/^[Dd]ocker-[Cc]ontent-[Dd]igest: *sha256:([0-9a-f]{64})$/\1/p'); then
+              echo "::error::could not resolve the current digest of $repo:$tag upstream"; fail=1; continue
+            fi
+            [ -n "$current" ] || { echo "::error::$repo:$tag resolved to no digest"; fail=1; continue; }
+            echo "$repo:$tag pinned sha256:$pinned; tag now serves sha256:$current"
+            if [ "$pinned" != "$current" ]; then
+              msg="deploy pin $repo:$tag is sha256:$pinned but the tag now serves sha256:$current; repin the deploy manifests so the deployed images carry upstream rebuilds and fixes"
+              if [ "${{ github.event_name }}" = "pull_request" ]; then
+                echo "::warning title=deploy image pin lag::$msg"
+              else
+                echo "::error title=deploy image pin lag::$msg"
+                fail=1
+              fi
+            fi
+          done
+          exit $fail
