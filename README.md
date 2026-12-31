@@ -622,7 +622,7 @@ Flow release; the export-folder path is the fallback.
 - [MCP Registry publishing](docs/mcp-registry.md): listing manifest and operator steps for DNS authentication, publication, and verification.
 - [Runbooks](runbooks/): [incident response](runbooks/incident-response.md), [release rollback](runbooks/release-rollback.md), [data recovery](runbooks/data-recovery.md), [SLOs](runbooks/slo.md), and a [postmortem template](runbooks/postmortem-template.md).
 - [CONTRIBUTING.md](CONTRIBUTING.md): DCO sign-off, CI requirements, and code conventions.
-- [Idea intake trust and abuse controls](docs/idea-intake-trust.md): moderation states and per-ideator rate limits are implemented; the quality hint is still a proposal.
+- [Idea intake trust and abuse controls](docs/idea-intake-trust.md): moderation states, per-ideator rate limits, and the actionable-detail quality hint are implemented.
 
 ## Development
 
