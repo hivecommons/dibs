@@ -1,10 +1,12 @@
 # Trust and abuse controls for idea intake
 
-Status: the moderation-states section ([#790](https://github.com/hivecommons/dibs/issues/790))
-and the [per-ideator rate limits](#per-ideator-rate-limits)
-([#789](https://github.com/hivecommons/dibs/issues/789)) are IMPLEMENTED; the
-quality hint remains a proposed design tracking
-[issue #264](https://github.com/hivecommons/dibs/issues/264).
+Status: IMPLEMENTED. The moderation-states section
+([#790](https://github.com/hivecommons/dibs/issues/790)), the
+[per-ideator rate limits](#per-ideator-rate-limits)
+([#789](https://github.com/hivecommons/dibs/issues/789)), and the
+[actionable-detail quality hint](#one-quality-signal-actionable-detail)
+([#912](https://github.com/hivecommons/dibs/issues/912)) have all shipped; the
+design was tracked in [issue #264](https://github.com/hivecommons/dibs/issues/264).
 
 ## Goals and boundaries
 
@@ -133,11 +135,25 @@ or overrides repository decisions. Templates can be gamed and legitimate ideas
 may use other formats; admins must inspect content. Do not send private text to
 an additional third-party scoring service or publish per-author quality scores.
 
+**Implementation notes (#912):** `store.EvaluateActionableDetail` is the pure
+rule (ATX headings of any level, an optional trailing colon, headings inside
+fenced code ignored; a section runs to the next heading of the same or a
+higher level). The store recomputes `Idea.ActionableDetail` on every read and
+write, so legacy records and saved edits always carry the current hint, and
+`Idea.ViewFor` drops it for anyone but the author. `POST /api/refine` returns
+the hint for the submitted text, before the LLM's rewrite. The admin listing
+`GET /api/admin/ideas` includes it per row and filters with
+`?detail=complete|needs_detail`. The submission wizard offers an optional
+"Add template" button (`store.DetailTemplate`) and a tip at the refine step.
+Nothing else reads the hint: moderation, quotas, matching, and repository
+decisions ignore it.
+
 ## Delivery and verification
 
 Open separate implementation issues for (1) persisted moderation/revision audit
 and admin/author UX, (2) eligibility checks across API, MCP, and derived feeds,
-(3) persistent rate limiting and retry UX, and (4) the quality hint/template.
+(3) persistent rate limiting and retry UX, and (4) the quality hint/template
+(shipped in [#912](https://github.com/hivecommons/dibs/issues/912)).
 ~~Before enforcing moderation, migrate existing ideas to `pending` and arrange an
 admin review queue; do not silently grandfather content as trusted.~~ Items (1)
 and (2) shipped in [#790](https://github.com/hivecommons/dibs/issues/790) under

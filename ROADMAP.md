@@ -32,8 +32,9 @@ the project is headed next.
    new and materially edited ideas await admin review before they are listed,
    offered, matched, or settled, with a revision-bound review trail — see
    [the idea-intake trust design](docs/idea-intake-trust.md). Per-ideator rate
-   limits shipped too ([#789](https://github.com/hivecommons/dibs/issues/789)).
-   Still open from that design: the actionable-detail quality hint.
+   limits shipped too ([#789](https://github.com/hivecommons/dibs/issues/789)),
+   and so did the actionable-detail quality hint
+   ([#912](https://github.com/hivecommons/dibs/issues/912)).
 2. **Forge and repo coverage:** define what it takes to support issue hosts other than GitHub
    targets while growing the repository registry beyond hive-managed projects.
 3. **Credit-wall integrations:** the [consumer API reference](docs/credit-wall-api.md)

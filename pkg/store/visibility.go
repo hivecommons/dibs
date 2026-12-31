@@ -65,8 +65,8 @@ func (i *Idea) OffersVisibleTo(owns func(repoID string) bool) []Offer {
 // ViewFor returns the idea as viewer may see it, as a shallow copy: the
 // author's own record comes back unchanged, while anyone else — admins
 // included — gets the author-only state dropped (match suggestions, swiped
-// repos, the moderation review trail, and the suggestions-seen stamp) and
-// the offers scoped by OffersVisibleTo.
+// repos, the moderation review trail, the actionable-detail hint, and the
+// suggestions-seen stamp) and the offers scoped by OffersVisibleTo.
 //
 // This is the single non-author field projection for every entry layer (the
 // HTTP API and the MCP get_idea tool), so a field added to Idea is hidden
@@ -81,6 +81,7 @@ func (i *Idea) ViewFor(viewer string, owns func(repoID string) bool) *Idea {
 	cp.CNCFMatches = nil
 	cp.PassedRepos = nil
 	cp.Reviews = nil
+	cp.ActionableDetail = nil
 	cp.SuggestionsSeenAt = time.Time{}
 	cp.Offers = cp.OffersVisibleTo(owns)
 	return &cp

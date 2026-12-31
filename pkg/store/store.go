@@ -259,6 +259,10 @@ type Idea struct {
 	ContentRev int64 `json:"contentRev,omitempty"`
 	// Reviews is the admin moderation audit trail, newest last.
 	Reviews []ReviewEvent `json:"reviews,omitempty"`
+	// ActionableDetail is the author/admin writing hint derived from Title
+	// and Body (see EvaluateActionableDetail). The store recomputes it on
+	// every read and write; ViewFor drops it for everyone but the author.
+	ActionableDetail *ActionableDetail `json:"actionableDetail,omitempty"`
 }
 
 // ModerationApproved reports whether the idea is cleared for public
@@ -687,6 +691,7 @@ func (s *Store) rollbackFailedLocked(id string, err error) {
 // marks the store degraded (see rollbackFailedLocked), because memory and
 // disk have diverged until a restart reconciles them.
 func (s *Store) persistLocked(idea *Idea) error {
+	idea.refreshDetail()
 	prevRaw, readErr := os.ReadFile(s.ideaPath(idea.ID))
 	prevEntry, hadEntry := s.index[idea.ID]
 	if err := fsutil.AtomicWriteJSON(s.ideaPath(idea.ID), idea); err != nil {
@@ -795,6 +800,7 @@ func (s *Store) readLocked(id string) (*Idea, error) {
 	if idea.ModerationState == "" {
 		idea.ModerationState = ModerationApproved
 	}
+	idea.refreshDetail()
 	return &idea, nil
 }
 

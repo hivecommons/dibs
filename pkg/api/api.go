@@ -180,9 +180,12 @@ type adminIdea struct {
 	ModerationState string              `json:"moderationState"`
 	ContentRev      int64               `json:"contentRev"`
 	Reviews         []store.ReviewEvent `json:"reviews,omitempty"`
-	CreatedAt       time.Time           `json:"createdAt"`
-	UpdatedAt       time.Time           `json:"updatedAt"`
-	Matches         adminMatchSummary   `json:"matches"`
+	// ActionableDetail is a review-queue hint only: it never approves,
+	// rejects, or reorders anything by itself.
+	ActionableDetail *store.ActionableDetail `json:"actionableDetail"`
+	CreatedAt        time.Time               `json:"createdAt"`
+	UpdatedAt        time.Time               `json:"updatedAt"`
+	Matches          adminMatchSummary       `json:"matches"`
 }
 
 type adminRematchJob struct {
@@ -261,7 +264,8 @@ func (a *API) requireAdmin(w http.ResponseWriter, r *http.Request) bool {
 
 // handleAdminIdeas lists every idea for the admin review surface. An
 // optional ?moderation=<state> filter narrows it to one review queue
-// (e.g. pending). Unlike every other listing, it includes suppressed
+// (e.g. pending), and an optional ?detail=complete|needs_detail filter to
+// the ideas whose actionable-detail hint has that state. Unlike every other listing, it includes suppressed
 // ideas with their moderation state, content revision, and review trail.
 func (a *API) handleAdminIdeas(w http.ResponseWriter, r *http.Request) {
 	if !a.requireAdmin(w, r) {
@@ -274,6 +278,13 @@ func (a *API) handleAdminIdeas(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, `moderation must be "pending", "approved", "flagged", or "rejected"`)
 		return
 	}
+	wantDetail := r.URL.Query().Get("detail")
+	switch wantDetail {
+	case "", store.DetailComplete, store.DetailNeedsDetail:
+	default:
+		writeError(w, http.StatusBadRequest, `detail must be "complete" or "needs_detail"`)
+		return
+	}
 	ideas, err := a.Store.ListAll()
 	if err != nil {
 		internalError(w, r, err)
@@ -284,23 +295,27 @@ func (a *API) handleAdminIdeas(w http.ResponseWriter, r *http.Request) {
 		if want != "" && idea.ModerationState != want {
 			continue
 		}
+		if wantDetail != "" && idea.ActionableDetail.State != wantDetail {
+			continue
+		}
 		out = append(out, adminIdea{
-			ID:              idea.ID,
-			Author:          idea.Author,
-			AuthorDisplay:   idea.AuthorDisplay,
-			AuthorAvatar:    idea.AuthorAvatar,
-			AuthorProvider:  firstNonEmpty(idea.AuthorProvider, store.AuthorProvider(idea.Author)),
-			Title:           idea.Title,
-			TLDR:            idea.TLDR,
-			Symbol:          idea.Symbol,
-			Visibility:      idea.Visibility,
-			Status:          idea.Status,
-			ModerationState: idea.ModerationState,
-			ContentRev:      idea.ContentRev,
-			Reviews:         idea.Reviews,
-			CreatedAt:       idea.CreatedAt,
-			UpdatedAt:       idea.UpdatedAt,
-			Matches:         summarizeMatches(match.CapMatches(idea.Matches), idea.CNCFMatches),
+			ID:               idea.ID,
+			Author:           idea.Author,
+			AuthorDisplay:    idea.AuthorDisplay,
+			AuthorAvatar:     idea.AuthorAvatar,
+			AuthorProvider:   firstNonEmpty(idea.AuthorProvider, store.AuthorProvider(idea.Author)),
+			Title:            idea.Title,
+			TLDR:             idea.TLDR,
+			Symbol:           idea.Symbol,
+			Visibility:       idea.Visibility,
+			Status:           idea.Status,
+			ModerationState:  idea.ModerationState,
+			ContentRev:       idea.ContentRev,
+			Reviews:          idea.Reviews,
+			ActionableDetail: idea.ActionableDetail,
+			CreatedAt:        idea.CreatedAt,
+			UpdatedAt:        idea.UpdatedAt,
+			Matches:          summarizeMatches(match.CapMatches(idea.Matches), idea.CNCFMatches),
 		})
 	}
 	writeJSON(w, http.StatusOK, out)

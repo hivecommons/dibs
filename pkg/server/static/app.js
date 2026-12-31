@@ -1439,6 +1439,23 @@
   }
   $('f-title').addEventListener('input', updateMeter);
   $('f-body').addEventListener('input', updateMeter);
+  // The suggested template behind the actionable-detail hint
+  // (docs/idea-intake-trust.md). Optional: submitting without it is fine.
+  var DETAIL_TEMPLATE = '## Problem\n\n\n## Proposed change\n\n';
+  function addDetailTemplate() {
+    var b = $('f-body');
+    b.value = b.value.trim() ? b.value.replace(/\s+$/, '') + '\n\n' + DETAIL_TEMPLATE : DETAIL_TEMPLATE;
+    updateMeter();
+    b.focus();
+  }
+  $('btn-detail-template').addEventListener('click', addDetailTemplate);
+  // detailNote: the author-facing text for an actionable-detail hint, or ''
+  // when it is complete. A writing aid only — never a verdict.
+  function detailNote(d) {
+    if (!d || d.state !== 'needs_detail' || !(d.missing || []).length) return '';
+    return 'Tip: your draft has no ' + d.missing.join(' / ') +
+      ' yet. Adding it helps reviewers, but you can continue without it.';
+  }
   var intakeConfigLoaded = false;
   var intakeAudio = false;
   var recorder = null;
@@ -1866,12 +1883,16 @@
     $('embellish-wait').hidden = false;
     $('embellish-compare').hidden = true;
     $('embellish-unavail').hidden = true;
+    $('embellish-detail').hidden = true;
     $('embellish-actions').hidden = true;
     api('POST', 'refine', { title: $('f-title').value, body: $('f-body').value })
       .then(function (res) {
         if (seq !== embellishSeq) return;
         $('embellish-wait').hidden = true;
         $('embellish-actions').hidden = false;
+        var note = detailNote(res.actionableDetail);
+        $('embellish-detail').textContent = note;
+        $('embellish-detail').hidden = !note;
         if (!res.refined) { embellishUnavailable(); return; }
         $('cmp-orig-title').textContent = $('f-title').value;
         $('cmp-orig-body').textContent = $('f-body').value;

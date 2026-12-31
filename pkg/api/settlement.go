@@ -42,6 +42,10 @@ type refineOutput struct {
 	Refined bool   `json:"refined"`
 	Title   string `json:"title"`
 	Body    string `json:"body"`
+	// ActionableDetail is the hint for the author's input, evaluated
+	// before refinement so it describes what the author wrote, not the
+	// LLM's suggestion.
+	ActionableDetail store.ActionableDetail `json:"actionableDetail"`
 }
 
 // handleRefine runs the LLM refinement. The result is ONLY a suggestion:
@@ -55,7 +59,7 @@ func (a *API) handleRefine(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "title and body are required")
 		return
 	}
-	out := refineOutput{Title: in.Title, Body: in.Body}
+	out := refineOutput{Title: in.Title, Body: in.Body, ActionableDetail: store.EvaluateActionableDetail(in.Title, in.Body)}
 	if a.Engine != nil {
 		var rp *registry.RepoProfile
 		if in.RepoID != "" {
