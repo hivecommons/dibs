@@ -37,6 +37,13 @@ unsigned commits will not pass CI.
      are exempt, with reasons, in the same step; when the floor is ratcheted
      or an exemption clears, update this line too.
    - The `go` version in `go.mod` matches the `golang:` tag in the `Dockerfile`.
+   - Commit messages must not credit an AI tool (`Co-Authored-By`,
+     `Assisted-by`, `Generated with`, or a `Signed-off-by` naming an AI tool).
+     This is enforced by the `ai-credit` check in
+     `.github/workflows/ai-credit-check.yml` (`Co-authored-by` lines for
+     people are unaffected). If a tool adds one, strip it with
+     `git commit --amend` (or `git rebase -i main` for earlier commits) while
+     keeping your `Signed-off-by` DCO trailer.
 4. Open a PR with a clear description. Prow manages approvals via
    `/lgtm` and `/approve`.
 
