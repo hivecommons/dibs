@@ -64,6 +64,10 @@ writable only for the restore), with writers stopped as in [Restore](#restore).
 | One idea or the index is corrupt or wrong | Restore only those files (below). |
 | Pod crash-loops and its log has `store: corrupt index` | Delete `ideas/index.json` ([below](#corrupt-indexjson)); startup rebuilds it from the idea files, no restore needed. |
 | Pod crash-loops and its log has `opening rate limit store: ratelimit: corrupt rate-limits.json` | Delete that file ([below](#corrupt-rate-limitsjson)); no restore needed. |
+| Pod crash-loops and its log has `opening repo history store: history: corrupt repo-history.json`, `opening repo news store: news: corrupt repo-news.json` or `opening CNCF catalog: catalog: corrupt cncf-catalog.json` | Delete that file ([below](#corrupt-derived-cache)); it is a derived cache that Dibs rebuilds, no restore needed. |
+| Pod crash-loops and its log has `opening repo registry: registry: corrupt repos.json` | Restore `repos.json` from the newest good backup ([Restore](#restore)); deleting it loses owner-edited registry fields ([below](#corrupt-reposjson)). |
+| Pod crash-loops and its log has `opening notification store: notify: corrupt notifications.json` | Restore `notifications.json` from the newest good backup ([Restore](#restore)); deleting it empties every user's feed ([below](#corrupt-notificationsjson)). |
+| Pod crash-loops and its log has `reading <file>: ... permission denied` for any of the store files above (`store: reading index: ... permission denied` for `ideas/index.json`) | Not corruption: the file has the wrong owner or mode, often after a restore. Fix it to `65532:65532` from a one-off pod ([below](#wrong-ownership)), then restart. |
 | Many files missing or bad data written by a release | Roll back first ([release-rollback.md](release-rollback.md)), then restore. |
 
 ## Restore
@@ -105,6 +109,78 @@ is that everyone starts with a full budget.
        "containers":[{"name":"dibs-rm-limits","image":"busybox:1.36",
          "securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"]}},
          "command":["rm","-v","/data/rate-limits.json"],
+         "volumeMounts":[{"name":"data","mountPath":"/data"}]}],
+       "volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"dibs-data-rwx"}}]}}'
+   ```
+
+3. Restart as in step 4 of [Restore](#restore), then go through
+   [Verify](#verify), which also resumes automatic rollouts.
+
+### Corrupt derived cache
+
+Dibs refuses to start when it cannot parse any of these three files, but
+each is a cache of data fetched or generated elsewhere, so it is safe to
+delete: Dibs starts without it and writes it again on its own.
+
+| File | Log line | Rebuilt by | Effect until rebuilt |
+|---|---|---|---|
+| `repo-history.json` | `opening repo history store: history: corrupt repo-history.json` | the history backfiller, which refetches activity from GitHub | repo activity charts are empty or partial |
+| `repo-news.json` | `opening repo news store: news: corrupt repo-news.json` | the news generator | repo news is empty |
+| `cncf-catalog.json` | `opening CNCF catalog: catalog: corrupt cncf-catalog.json` | the catalog refresh that starts with the pod | the CNCF project list is empty until the refresh finishes |
+
+1. Stop the pod as in step 1 of [Restore](#restore).
+2. Delete the file the same way as [rate-limits.json](#corrupt-rate-limitsjson),
+   with the pod named `dibs-rm-cache` and the command
+   `["rm","-v","/data/<file>"]`, for example
+   `["rm","-v","/data/repo-history.json"]`.
+3. Restart as in step 4 of [Restore](#restore), then go through
+   [Verify](#verify), which also resumes automatic rollouts. If the log then
+   names a different corrupt file, handle it by its own row in
+   [Decide](#decide).
+
+### Corrupt repos.json
+
+`repos.json` is the repo registry. Part of it is re-merged by the hub sync
+(and by `REPOS_SEED_FILE`, when set), but owner-edited fields (accepting
+ideas, topics, appetite, ticker symbols) exist only in this file. Restore it
+from the newest backup whose copy parses, as in [Restore](#restore),
+extracting only `./repos.json`. Record the edits made since that backup as
+lost in the postmortem.
+
+Delete it instead (as for a [derived cache](#corrupt-derived-cache), with the
+command `["rm","-v","/data/repos.json"]`) only when no backup has a usable
+copy: Dibs then starts with a registry rebuilt from the hub sync and seed
+file, and every owner edit is gone.
+
+### Corrupt notifications.json
+
+`notifications.json` holds every user's notification feed, which nothing else
+regenerates. Restore it from the newest backup whose copy parses, as in
+[Restore](#restore), extracting only `./notifications.json`. Notifications
+created since that backup are lost.
+
+Delete it instead (as for a [derived cache](#corrupt-derived-cache), with the
+command `["rm","-v","/data/notifications.json"]`) only when no backup has a
+usable copy: Dibs then starts with every feed empty.
+
+### Wrong ownership
+
+A `reading <file>: ... permission denied` error at startup means Dibs (uid
+`65532`) cannot read the file, usually because a restore wrote it as another
+user. The content is fine; do not delete it.
+
+1. Stop the pod as in step 1 of [Restore](#restore).
+2. Reset ownership from a one-off pod. `chown` needs root and the `CHOWN`
+   capability, so this pod, unlike the delete pods above, does not run as
+   the Dibs uid:
+
+   ```sh
+   kubectl -n dibs run dibs-chown --rm -i --restart=Never --image=busybox:1.36 \
+     --overrides='{"spec":{"automountServiceAccountToken":false,
+       "securityContext":{"runAsUser":0,"runAsGroup":0,"seccompProfile":{"type":"RuntimeDefault"}},
+       "containers":[{"name":"dibs-chown","image":"busybox:1.36",
+         "securityContext":{"allowPrivilegeEscalation":false,"capabilities":{"drop":["ALL"],"add":["CHOWN"]}},
+         "command":["chown","-R","65532:65532","/data"],
          "volumeMounts":[{"name":"data","mountPath":"/data"}]}],
        "volumes":[{"name":"data","persistentVolumeClaim":{"claimName":"dibs-data-rwx"}}]}}'
    ```
