@@ -107,6 +107,76 @@ func TestUpdateInvalidatesMatchCache(t *testing.T) {
 	}
 }
 
+// TestMutateInvalidatesMatchCache: the store, not the caller, clears the
+// content-derived caches when a Mutate closure edits title, body, or tags
+// (hivecommons/dibs#918); a non-content Mutate preserves them.
+func TestMutateInvalidatesMatchCache(t *testing.T) {
+	s, err := New(t.TempDir())
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	idea := newIdea(t, s, VisibilityPublic)
+	seed := func(i *Idea) error {
+		i.TLDR = "cached tldr"
+		i.Matches = []Match{{RepoID: "org/repo", Score: 88, RepoHash: "h"}}
+		i.CNCFMatches = []CNCFMatch{{Name: "Envoy", RepoID: "envoyproxy/envoy", Score: 77}}
+		i.CNCFCatalogHash = "cat-hash"
+		i.MatchesUpdatedAt = time.Now().UTC()
+		i.SuggestionsSeenAt = i.MatchesUpdatedAt.Add(-time.Minute)
+		return nil
+	}
+	cached := func(got *Idea) bool {
+		return got.TLDR == "cached tldr" && len(got.Matches) == 1 && len(got.CNCFMatches) == 1 &&
+			got.CNCFCatalogHash == "cat-hash" && !got.MatchesUpdatedAt.IsZero() && !got.SuggestionsSeenAt.IsZero()
+	}
+	cleared := func(got *Idea) bool {
+		return got.TLDR == "" && len(got.Matches) == 0 &&
+			len(got.CNCFMatches) == 0 && got.CNCFCatalogHash == "" &&
+			got.MatchesUpdatedAt.IsZero() && got.SuggestionsSeenAt.IsZero()
+	}
+
+	if _, err := s.Mutate(idea.ID, false, seed); err != nil {
+		t.Fatalf("seed: %v", err)
+	}
+	if _, err := s.Mutate(idea.ID, true, func(i *Idea) error {
+		i.Visibility = VisibilityPrivate
+		return nil
+	}); err != nil {
+		t.Fatalf("Mutate: %v", err)
+	}
+	if got, _ := s.Get(idea.ID); !cached(got) {
+		t.Fatalf("cache must survive a non-content Mutate: %+v", got)
+	}
+
+	for name, edit := range map[string]func(*Idea){
+		"title": func(i *Idea) { i.Title = "Edited title" },
+		"body":  func(i *Idea) { i.Body = "Edited body" },
+		"tags":  func(i *Idea) { i.Tags = append(i.Tags, "edited") },
+	} {
+		if _, err := s.Mutate(idea.ID, false, seed); err != nil {
+			t.Fatalf("%s: reseed: %v", name, err)
+		}
+		before, _ := s.Get(idea.ID)
+		ret, err := s.Mutate(idea.ID, true, func(i *Idea) error {
+			edit(i)
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("%s: Mutate: %v", name, err)
+		}
+		if !cleared(ret) {
+			t.Fatalf("%s: returned idea keeps stale caches: %+v", name, ret)
+		}
+		got, _ := s.Get(idea.ID)
+		if !cleared(got) {
+			t.Fatalf("%s: content edit through Mutate must clear caches: %+v", name, got)
+		}
+		if got.ContentRev != before.ContentRev+1 || got.ModerationState != ModerationPending {
+			t.Fatalf("%s: content edit must bump revision and return to pending: %+v", name, got)
+		}
+	}
+}
+
 // TestUpdatePreservesServerFields: offers/passes/target/issueURL cannot be
 // clobbered through Update.
 func TestUpdatePreservesServerFields(t *testing.T) {

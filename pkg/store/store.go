@@ -861,14 +861,9 @@ func (s *Store) Update(idea *Idea) error {
 		idea.SettledAt = existing.UpdatedAt
 	}
 	if idea.Title != existing.Title || idea.Body != existing.Body || !equalTags(idea.Tags, existing.Tags) {
-		// A content edit is a new revision awaiting review again.
+		// A content edit is a new revision awaiting review again, with
+		// its derived caches invalidated.
 		idea.ContentEdited()
-		idea.TLDR = ""
-		idea.Matches = []Match{}
-		idea.CNCFMatches = []CNCFMatch{}
-		idea.CNCFCatalogHash = ""
-		idea.MatchesUpdatedAt = time.Time{}
-		idea.SuggestionsSeenAt = time.Time{}
 	} else {
 		idea.TLDR = existing.TLDR
 		if idea.Matches == nil {
@@ -891,8 +886,10 @@ func (s *Store) Update(idea *Idea) error {
 // reorder listings). Returns a copy of the persisted idea.
 //
 // If fn changes the idea's CONTENT (title, body, or tags), the content
-// revision is bumped and the idea returns to pending moderation review —
-// an edit can never keep a stale approval.
+// revision is bumped, the idea returns to pending moderation review — an
+// edit can never keep a stale approval — and every cache derived from the
+// old content (TLDR, matches, CNCF matches) is cleared so the match engine
+// recomputes it. Callers must not clear those caches themselves.
 func (s *Store) Mutate(id string, touch bool, fn func(*Idea) error) (*Idea, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -957,11 +954,21 @@ func (s *Store) Moderate(id, to, actor, reason string, contentRev int64) (*Idea,
 }
 
 // ContentEdited records that the idea's content (title, body, or tags)
-// changed: the content revision moves and the idea returns to pending
-// moderation review from any state — approved, flagged, or rejected.
+// changed: the content revision moves, the idea returns to pending
+// moderation review from any state — approved, flagged, or rejected — and
+// every cache derived from the old content is invalidated so the match
+// engine recomputes it. This is the single place that list is kept: a new
+// content-derived field on Idea must be cleared here. Store.Update and
+// Store.Mutate call it whenever they detect a content change.
 func (i *Idea) ContentEdited() {
 	i.ContentRev++
 	i.ModerationState = ModerationPending
+	i.TLDR = ""
+	i.Matches = []Match{}
+	i.CNCFMatches = []CNCFMatch{}
+	i.CNCFCatalogHash = ""
+	i.MatchesUpdatedAt = time.Time{}
+	i.SuggestionsSeenAt = time.Time{}
 }
 
 // equalTags compares two tag slices as sets-in-order: nil and empty are

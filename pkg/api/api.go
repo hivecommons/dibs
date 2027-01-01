@@ -808,14 +808,8 @@ func (a *API) handleUpdateIdea(w http.ResponseWriter, r *http.Request) {
 		if in.Title != i.Title || in.Body != i.Body {
 			i.Title = in.Title
 			i.Body = in.Body
-			// A content edit invalidates the cached TLDR and matches so
-			// the match engine recomputes them (mirrors Store.Update).
-			i.TLDR = ""
-			i.Matches = []store.Match{}
-			i.CNCFMatches = []store.CNCFMatch{}
-			i.CNCFCatalogHash = ""
-			i.MatchesUpdatedAt = time.Time{}
-			i.SuggestionsSeenAt = time.Time{}
+			// Store.Mutate sees the content change and invalidates the
+			// cached TLDR and matches itself (Idea.ContentEdited).
 		}
 		i.Visibility = in.Visibility
 		// Pin a legacy settle time before Mutate moves UpdatedAt, or the
