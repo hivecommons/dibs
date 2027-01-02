@@ -3,7 +3,8 @@
 Status: SHIPPED (GitHub-only). This page documents how a repository that no
 hive manages joins the Dibs registry as a matching venue — the "repo
 coverage" half of the [forge and repo coverage
-design](forge-and-repo-coverage.md) ([#928](https://github.com/hivecommons/dibs/issues/928),
+design](https://github.com/hivecommons/dibs/pull/929)
+([#928](https://github.com/hivecommons/dibs/issues/928),
 decision D4). A curated path remains available: an operator can add venues
 with `REPOS_SEED_FILE`, which needs no code.
 

@@ -14,8 +14,10 @@ A place to offer software ideas to projects and retain credit for them.
 
 Dibs is a two-sided marketplace that connects **ideators** — people who call
 dibs on ideas: great insight, but no time, tooling, or inclination to write
-code — with **hive-managed repositories**: projects that use Hive to run
-coding agents under maintainer-chosen rules.
+code — with **repositories that receive ideas**: hive-managed projects that
+use Hive to run coding agents under maintainer-chosen rules, plus any other
+GitHub repo whose maintainer registers it as a matching venue (see
+[Repo self-registration](docs/repo-registration.md)).
 
 1. **Ideators post ideas** — public or private — in plain language / markdown;
    an admin reviews each new or edited idea before it is matched or listed.
@@ -102,13 +104,13 @@ deployments also work.
 | `pkg/store` | Idea model + JSON file store (atomic writes, no external DB), offer/settlement state machine |
 | `pkg/fsutil` | Shared atomic JSON persistence helper (temp file + rename, mode 0600) used by the file stores |
 | `pkg/api` | Idea CRUD + matching/offer/feed/decide/notification API (author-scoped, private ideas never leak) |
-| `pkg/registry` | Hive-managed repo profiles + "accepting ideas" opt-in |
+| `pkg/registry` | Repo profiles + "accepting ideas" opt-in: hive-managed repos synced from the hub, plus owner-verified, admin-approved self-registrations (see [Repo self-registration](docs/repo-registration.md)) |
 | `pkg/match` | LLM idea↔repo scoring via litellm gateway, cached TLDRs, "✨ Embellish" draft refinement, deterministic keyword fallback |
 | `pkg/settle` | Settlement — prefilled GitHub new-issue URL the ideator files themselves (`ideated` label, 🐝 Dibs footer, URL-length budget) + issue-URL confirmation; legacy token mode. Ideas can target ANY GitHub repo: non-hive targets skip acceptance and their issues carry a "request a hive" growth CTA |
 | `pkg/notify` | In-app notification feed (bell): matches, offers, decisions, issues |
 | `pkg/mcpserver` | Streamable HTTP MCP endpoint exposing Dibs tools (see [Submit ideas from your agent](#submit-ideas-from-your-agent)) |
 | `pkg/intake` | Extracts idea text from uploaded documents or transcribed audio |
-| `pkg/ratelimit` | Per-ideator rolling hour/day budgets for creating, uploading, refining and editing (see [the trust design](docs/idea-intake-trust.md#per-ideator-rate-limits)) |
+| `pkg/ratelimit` | Per-user rolling hour/day budgets for creating, uploading, refining, editing and repo self-registration (see [the trust design](docs/idea-intake-trust.md#per-ideator-rate-limits)) |
 | `pkg/game` | Gamification layer — points, levels, badges — recomputed from stored idea state, never a mutable counter |
 | `pkg/catalog` | Builds and searches a separate CNCF project catalog |
 | `pkg/history` | Backfills public GitHub activity for hive-managed repos; persists daily counts for repo index charts |
@@ -136,6 +138,7 @@ deployments also work.
 | `DIBS_RATE_INTAKE_PER_HOUR` / `DIBS_RATE_INTAKE_PER_DAY` | `10` / `30` | Per signed-in user: document/audio uploads and voice recordings allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
 | `DIBS_RATE_REFINE_PER_HOUR` / `DIBS_RATE_REFINE_PER_DAY` | `10` / `30` | Per signed-in user: AI refinements allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
 | `DIBS_RATE_EDIT_PER_HOUR` / `DIBS_RATE_EDIT_PER_DAY` | `20` / `60` | Per signed-in user: edits to an idea's title or body allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
+| `DIBS_RATE_REGISTER_PER_HOUR` / `DIBS_RATE_REGISTER_PER_DAY` | `3` / `10` | Per signed-in user: repo self-registrations allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
 | `DIBS_INTAKE_MAX_MB` | `25` | Max upload size (MB) accepted for idea-intake file uploads; a non-positive or non-integer value is ignored with a warning log and the default applies |
 | `DIBS_INTAKE_EXTRACT_WORKER` | _(on)_ | Set to `off` to extract uploaded documents in-process instead of in a memory-limited, time-limited child worker (not recommended: crafted documents can then exhaust the server's memory) |
 | `DIBS_STT_URL` | (unset) | Speech-to-text gateway URL; when set, enables voice/audio idea submission |
@@ -622,6 +625,7 @@ Flow release; the export-folder path is the fallback.
 - [MCP Registry publishing](docs/mcp-registry.md): listing manifest and operator steps for DNS authentication, publication, and verification.
 - [Runbooks](runbooks/): [incident response](runbooks/incident-response.md), [release rollback](runbooks/release-rollback.md), [data recovery](runbooks/data-recovery.md), [SLOs](runbooks/slo.md), and a [postmortem template](runbooks/postmortem-template.md).
 - [CONTRIBUTING.md](CONTRIBUTING.md): DCO sign-off, CI requirements, and code conventions.
+- [Repo self-registration](docs/repo-registration.md): how a repo no hive manages joins the registry as a matching venue — owner-verified `.dibs.yml` proof, admin approval, and the background re-check that revokes a broken proof.
 - [Idea intake trust and abuse controls](docs/idea-intake-trust.md): moderation states, per-ideator rate limits, and the actionable-detail quality hint are implemented.
 
 ## Development
