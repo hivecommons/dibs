@@ -172,7 +172,7 @@ func TestHTTPProofClientReadProof(t *testing.T) {
 	})
 	t.Run("bad repo ID shape", func(t *testing.T) {
 		c := &HTTPProofClient{}
-		for _, id := range []string{"noplatform", "a/b/c", "org/..", "org/.", "../escape", "or g/repo", "org/repo?x=1", "org/repo#frag"} {
+		for _, id := range []string{"noplatform", "a/b/c", "org/..", "org/.", "../escape", "or g/repo", "org/repo?x=1", "org/repo#frag", "gitlab.com/org/repo", "example.org/repo"} {
 			if _, err := c.ReadProof(ctx, id); err == nil || errors.Is(err, ErrProofMissing) || errors.Is(err, ErrProofUnreadable) {
 				t.Fatalf("ReadProof(%q) err = %v, want a shape error", id, err)
 			}

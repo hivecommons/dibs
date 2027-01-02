@@ -131,7 +131,7 @@ deployments also work.
 | `DIBS_LLM_BASE_URL` | (unset) | OpenAI-compatible gateway (hive litellm), e.g. `http://litellm:4000/v1`. Unset → deterministic keyword matcher |
 | `DIBS_LLM_API_KEY` | (unset) | Bearer token for the LLM gateway |
 | `DIBS_LLM_MODEL` | `gpt-4o-mini` | Model name routed by the gateway |
-| `DIBS_GITHUB_TOKEN` | (unset) | **Legacy mode only** for issue creation: when set, Dibs opens the credited issue server-side on accept. Unset (default), the ideator files a prefilled GitHub issue themselves — native attribution. Also used, when present, to authenticate the GitHub lookup that verifies a confirmed issue URL (anonymous otherwise) |
+| `DIBS_GITHUB_TOKEN` | (unset) | **Legacy mode only** for issue creation: when set, Dibs opens the credited issue server-side on accept. Unset (default), the ideator files a prefilled GitHub issue themselves — native attribution. Also used, when present, to authenticate the GitHub lookup that verifies a confirmed issue URL and the anonymous read of a registering repo's `.dibs.yml` ownership proof (anonymous otherwise) |
 | `DIBS_ADMINS` | (unset) | Comma-separated, case-insensitive GitHub logins granted admin access (idea-moderation endpoints) |
 | `DIBS_CLANKER_MARKERS` | `hive: agent=,hivecommons-hive[bot],kubestellar-hive[bot]` | Comma-separated, case-insensitive markers matched against PR branch/labels/body/author to classify agent activity |
 | `DIBS_RATE_CREATE_PER_HOUR` / `DIBS_RATE_CREATE_PER_DAY` | `5` / `20` | Per signed-in user: new ideas (web, API and MCP `submit_idea` combined) allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
@@ -158,7 +158,8 @@ See [ROADMAP.md](ROADMAP.md) for what is planned next. Delivery history:
 - **Wave 2 (done):** LLM matching + TLDRs, swipe UX ("offer" / "pass"), issue settlement (credited GitHub issues), notifications.
 - **Wave 3 (done):** deployment (GHCR image + [`deploy/` manifests](deploy/README.md) for dibs.hivecommons.dev), public landing page, public credit wall, ideator profile stats.
 - **Wave 4 (done):** matchmaker settlement — the ideator files a prefilled GitHub issue themselves (native attribution, `ideated` label) and confirms the issue URL; LLM-assisted idea refinement on posting and repo-tailored expansion on submission; token-based settlement demoted to legacy.
-- **Later:** cookie-domain/hub-OAuth session sharing, non-hive receptor repos (now near term, see [forge and repo coverage](docs/forge-and-repo-coverage.md)), idea economics.
+- **Wave 5 (done):** forge and repo coverage — settlement URLs and reads behind a per-host [forge layer](docs/forge-and-repo-coverage.md), and [repo self-registration](docs/repo-registration.md) so a repo no hive manages can join the registry as a matching venue.
+- **Later:** cookie-domain/hub-OAuth session sharing, a second forge when a real receiving project asks for it, idea economics.
 
 ## Deployment
 

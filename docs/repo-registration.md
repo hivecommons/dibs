@@ -3,7 +3,7 @@
 Status: SHIPPED (GitHub-only). This page documents how a repository that no
 hive manages joins the Dibs registry as a matching venue — the "repo
 coverage" half of the [forge and repo coverage
-design](https://github.com/hivecommons/dibs/pull/929)
+design](forge-and-repo-coverage.md)
 ([#928](https://github.com/hivecommons/dibs/issues/928),
 decision D4). A curated path remains available: an operator can add venues
 with `REPOS_SEED_FILE`, which needs no code.
@@ -78,10 +78,10 @@ it if the proof still fails.
 
 ## Limits of this version
 
-- **GitHub-only.** The proof read goes to a fixed `api.github.com` host
-  and the repo ID is shape-checked before any URL is built, so no user
-  input selects the fetch host. When the forge abstraction
-  ([#927](https://github.com/hivecommons/dibs/issues/927)) lands, the read
-  moves behind it and other forges can qualify.
+- **GitHub-only.** The proof read goes through the forge layer
+  ([#927](https://github.com/hivecommons/dibs/issues/927)): forge
+  resolution applies the host check and the repo-ID shape rules before any
+  URL is built, so no user input selects the fetch host. Today the only
+  forge is GitHub; when a second one ships, its repos can qualify too.
 - The web UI has no registration form yet; the HTTP API above is the
   contract.

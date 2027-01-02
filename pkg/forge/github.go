@@ -2,6 +2,7 @@ package forge
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -52,7 +53,12 @@ type GitHub struct {
 func (g *GitHub) Host() string { return "github.com" }
 
 // ValidateRepoID implements Forge: GitHub repo IDs are bare "org/name".
+// Dots are legal in repo names but "." and ".." are not — they are path
+// segments the API path must never receive (D3).
 func (g *GitHub) ValidateRepoID(repoID string) error {
+	if _, repo, ok := strings.Cut(repoID, "/"); ok && (repo == "." || repo == "..") {
+		return fmt.Errorf("forge: %q is not a GitHub repo — use the org/repo format", repoID)
+	}
 	if repoIDPattern.MatchString(repoID) {
 		return nil
 	}
@@ -159,6 +165,48 @@ func (g *GitHub) GetIssue(ctx context.Context, repoID string, number int) (*File
 	default:
 		return nil, fmt.Errorf("forge: fetching issue %s#%d: status %d", repoID, number, status)
 	}
+}
+
+// maxRepoFileLen bounds a repo file ReadRepoFile returns: the D4 ownership
+// proof is a one-line file, so anything larger is not a proof.
+const maxRepoFileLen = 64 << 10
+
+// ReadRepoFile implements Forge: the contents API, which resolves the
+// default branch by itself. While a previously observed rate limit for
+// this forge's host is in effect it backs off instead of hammering. The
+// file comes back base64-encoded; a 404/410 is ErrRepoFileNotFound (a
+// missing file on a public repo and any file on a private one look the
+// same, so only public repos can carry a proof).
+func (g *GitHub) ReadRepoFile(ctx context.Context, repoID, path string) ([]byte, error) {
+	if g.Limits != nil && g.Limits.For(g.Host()).Wait() {
+		return nil, fmt.Errorf("forge: %s is rate-limited; retry later", g.Host())
+	}
+	var payload struct {
+		Content  string `json:"content"`
+		Encoding string `json:"encoding"`
+	}
+	status, err := g.get(ctx, "/repos/"+repoID+"/contents/"+path, &payload)
+	if err != nil {
+		return nil, err
+	}
+	switch status {
+	case http.StatusOK:
+	case http.StatusNotFound, http.StatusGone:
+		return nil, ErrRepoFileNotFound
+	default:
+		return nil, fmt.Errorf("forge: fetching %s from %s: status %d", path, repoID, status)
+	}
+	if payload.Encoding != "" && payload.Encoding != "base64" {
+		return nil, fmt.Errorf("forge: %s on %s has unexpected encoding %q", path, repoID, payload.Encoding)
+	}
+	raw, err := base64.StdEncoding.DecodeString(strings.Join(strings.Fields(payload.Content), ""))
+	if err != nil {
+		return nil, fmt.Errorf("forge: decoding %s from %s: %w", path, repoID, err)
+	}
+	if len(raw) > maxRepoFileLen {
+		return nil, fmt.Errorf("forge: %s on %s is larger than %d bytes", path, repoID, maxRepoFileLen)
+	}
+	return raw, nil
 }
 
 // get performs one GET against the API base, observes a rate-limited

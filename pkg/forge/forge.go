@@ -48,10 +48,16 @@ type FiledIssue struct {
 // ErrIssueNotFound means the forge has no such issue on that repo (404/410).
 var ErrIssueNotFound = errors.New("forge: issue not found")
 
-// Forge is the per-host surface settlement needs (D2). Every host-specific
-// rule — repo ID shape, URL building and parsing, the anonymous issue read —
-// lives behind it. Callers resolve a forge with Resolve, ForURL or ForHost
-// and never inspect the host themselves.
+// ErrRepoFileNotFound means the forge has no such file on that repo's
+// default branch (404/410) — or the repo is not public, which the contents
+// APIs answer the same way.
+var ErrRepoFileNotFound = errors.New("forge: repo file not found")
+
+// Forge is the per-host surface settlement and registration need (D2, and
+// D4's proof read). Every host-specific rule — repo ID shape, URL building
+// and parsing, the anonymous issue and repo-file reads — lives behind it.
+// Callers resolve a forge with Resolve, ForURL or ForHost and never inspect
+// the host themselves.
 type Forge interface {
 	// Host is the forge's canonical public host (github.com).
 	Host() string
@@ -69,6 +75,11 @@ type Forge interface {
 	// GetIssue reads an issue's attribution facts through an anonymous
 	// public read (a token is sent when the client has one).
 	GetIssue(ctx context.Context, repoID string, number int) (*FiledIssue, error)
+	// ReadRepoFile reads a file from the repo's default branch through an
+	// anonymous public read (a token is sent when the client has one). It
+	// is how the D4 ownership proof is read; the repo ID must already have
+	// passed this forge's ValidateRepoID.
+	ReadRepoFile(ctx context.Context, repoID, path string) ([]byte, error)
 	// RepoURL is the forge's web URL for a repo ID (UI, catalog, credit wall).
 	RepoURL(repoID string) string
 }

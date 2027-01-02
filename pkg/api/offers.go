@@ -130,8 +130,12 @@ func (a *API) handleIdeaMatches(w http.ResponseWriter, r *http.Request) {
 		if len(cncfViews) >= maxIdeaCNCFMatches {
 			break
 		}
-		if _, err := a.Registry.Get(m.RepoID); err == nil {
-			continue // already hive-managed; keep CNCF section non-hive only
+		// Only a listed repo is a hive venue: a self-registration that is
+		// pending, rejected or revoked must not silently hide the repo
+		// from the non-hive CNCF suggestions (#928) — the same gate the
+		// engine's nonHiveCNCF applies.
+		if rp, err := a.Registry.Get(m.RepoID); err == nil && rp.Listed() {
+			continue // already a listed venue; keep the CNCF section non-hive only
 		}
 		cncfViews = append(cncfViews, m)
 	}
@@ -196,8 +200,10 @@ func (a *API) handleOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A pending self-registration is not a venue yet (#928): the offer is
-	// refused with the same not-accepting answer, which leaks nothing
-	// about the registration's existence or state.
+	// refused with the same not-accepting answer a not-accepting hive repo
+	// gives. The refusal is a weak existence oracle — a repo unknown to
+	// the registry would take the external path below — but it names no
+	// state and no registrant.
 	if !rp.AcceptingIdeas || !rp.Listed() {
 		writeError(w, http.StatusBadRequest, "repo is not accepting ideas")
 		return
