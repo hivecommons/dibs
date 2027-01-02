@@ -50,7 +50,7 @@ type RepoRegistry interface {
 	RemovePassedIdea(ideaID string) error
 	Merge(incoming []registry.RepoProfile) error
 	RegisterSelf(repoID, actor string) (*registry.RepoProfile, error)
-	ModerateRegistration(repoID, to string) (*registry.RepoProfile, error)
+	ModerateRegistration(repoID, to string) (*registry.RepoProfile, string, error)
 }
 
 // RepoHistory is the per-repo activity-history surface pkg/api uses.

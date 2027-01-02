@@ -50,6 +50,16 @@ func (rp *RepoProfile) Listed() bool {
 	return rp.Source != SourceSelf || rp.RegState == RegApproved
 }
 
+// SelfEnded reports whether the profile is a self-registration that is no
+// longer a venue and will not become one by waiting: admin-rejected, or
+// revoked by a failed proof re-check. A pending registration is not ended —
+// it is still awaiting review — and a hub- or seed-sourced profile never
+// is. Surfaces treat an ended registration the way they treat a repo with
+// no profile at all, so it blocks nothing that worked before it existed.
+func (rp *RepoProfile) SelfEnded() bool {
+	return rp.Source == SourceSelf && (rp.RegState == RegRejected || rp.RegState == RegRevoked)
+}
+
 // ErrAlreadyManaged is returned when the repo to register already has a
 // hub-synced or seeded profile: those sources own the profile.
 var ErrAlreadyManaged = errors.New("registry: repo is already managed by a hive")
@@ -97,29 +107,33 @@ func (r *Registry) RegisterSelf(repoID, actor string) (*RepoProfile, error) {
 // to must be RegPending, RegApproved or RegRejected (RegRevoked stays
 // system-only — a failed proof re-check sets it). Returns ErrNotFound when
 // repoID is not a self registration, and a *ValidationError for any other
-// target state. The returned profile is a copy.
-func (r *Registry) ModerateRegistration(repoID, to string) (*RepoProfile, error) {
+// target state. The returned profile is a copy; prev is the registration's
+// state as it was under the same lock the decision took, so a caller can
+// tell a real transition from an idempotent re-request without a racing
+// re-check revocation rewriting the answer between its own read and this
+// call. On error prev is empty.
+func (r *Registry) ModerateRegistration(repoID, to string) (*RepoProfile, string, error) {
 	switch to {
 	case RegPending, RegApproved, RegRejected:
 	default:
-		return nil, &ValidationError{fmt.Sprintf("to must be %q, %q, or %q", RegPending, RegApproved, RegRejected)}
+		return nil, "", &ValidationError{fmt.Sprintf("to must be %q, %q, or %q", RegPending, RegApproved, RegRejected)}
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	rp, ok := r.lookupLocked(repoID)
 	if !ok || rp.Source != SourceSelf {
-		return nil, ErrNotFound
+		return nil, "", ErrNotFound
 	}
+	prev := rp.RegState
 	if rp.RegState != to {
-		prev := rp.RegState
 		rp.RegState = to
 		if err := r.persistLocked(); err != nil {
 			rp.RegState = prev
-			return nil, err
+			return nil, "", err
 		}
 	}
 	cp := *rp
-	return &cp, nil
+	return &cp, prev, nil
 }
 
 // ListSelf returns every self-sourced profile regardless of registration

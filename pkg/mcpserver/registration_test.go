@@ -25,7 +25,7 @@ func TestListReposHidesUnapprovedRegistrations(t *testing.T) {
 			t.Fatalf("list_repos included an unapproved registration: %+v", rp)
 		}
 	}
-	if _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
+	if _, _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	_, out, err = tls.listRepos(context.Background(), callReq(""), listReposInput{})

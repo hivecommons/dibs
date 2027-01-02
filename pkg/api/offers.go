@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -177,14 +178,25 @@ func (a *API) handleOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rp, err := a.Registry.Get(in.RepoID)
-	if err != nil {
-		// Not a hive-managed repo: the ideator may still target ANY
-		// open-source GitHub repo — the external path.
-		a.offerExternal(w, r, idea, in.RepoID)
+	if err != nil || rp.SelfEnded() {
+		// Not a hive-managed venue: either the repo is unknown to the
+		// registry, or its self-registration was rejected or revoked —
+		// ended, with no removal path for the profile. The ideator may
+		// still target ANY open-source GitHub repo: the external path,
+		// the same degrade-to-external semantics handleLaunch gives a
+		// registration that lost its listing, so an ended registration
+		// cannot block the offer flow that worked for the repo before
+		// it registered. The registered spelling keys the offer, the
+		// way the registered path keys it.
+		target := in.RepoID
+		if err == nil {
+			target = rp.RepoID
+		}
+		a.offerExternal(w, r, idea, target)
 		return
 	}
-	// An unapproved self-registration is not a venue yet (#928): the offer
-	// is refused with the same not-accepting answer, which leaks nothing
+	// A pending self-registration is not a venue yet (#928): the offer is
+	// refused with the same not-accepting answer, which leaks nothing
 	// about the registration's existence or state.
 	if !rp.AcceptingIdeas || !rp.Listed() {
 		writeError(w, http.StatusBadRequest, "repo is not accepting ideas")
@@ -298,6 +310,25 @@ func (a *API) handleIdeatorPass(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, http.StatusOK, updated)
+}
+
+// listedRepo loads the repo from the path and enforces that it is listed —
+// the public repo surfaces' counterpart of ownedRepo. A repo whose
+// self-registration is not admin-approved is not a listed repo (#928), and
+// answers the same 404 as an unknown one, so the registration's existence
+// leaks nowhere. A lookup failure other than not-found is a 500.
+func (a *API) listedRepo(w http.ResponseWriter, r *http.Request) *registry.RepoProfile {
+	repoID := r.PathValue("org") + "/" + r.PathValue("repo")
+	rp, err := a.Registry.Get(repoID)
+	if err != nil || !rp.Listed() {
+		if err != nil && !errors.Is(err, registry.ErrNotFound) {
+			internalError(w, r, err)
+			return nil
+		}
+		writeError(w, http.StatusNotFound, "repo not found")
+		return nil
+	}
+	return rp
 }
 
 // ownedRepo loads the repo from the path and enforces that the caller owns

@@ -495,9 +495,13 @@ func (r *Registry) ListByOwner(owner string) []RepoProfile {
 }
 
 // OwnedBy returns the ownership check the store visibility rules take: whether
-// a registered repo's owner is username, compared case-insensitively. An empty
-// username (anonymous) owns nothing. reg is an interface so entry layers can
-// pass their own registry seam.
+// a registered repo's owner is username, compared case-insensitively, and the
+// repo is listed — a self-registration that is pending, admin-rejected or
+// revoked by a failed proof re-check grants no ownership access, the same
+// line the feed and decide routes draw (#928): a registration a re-check
+// revoked must not keep reading the private ideas offered to the repo while
+// it was a venue. An empty username (anonymous) owns nothing. reg is an
+// interface so entry layers can pass their own registry seam.
 func OwnedBy(reg interface {
 	Get(repoID string) (*RepoProfile, error)
 }, username string) func(repoID string) bool {
@@ -506,7 +510,7 @@ func OwnedBy(reg interface {
 			return false
 		}
 		rp, err := reg.Get(repoID)
-		return err == nil && strings.EqualFold(rp.Owner, username)
+		return err == nil && strings.EqualFold(rp.Owner, username) && rp.Listed()
 	}
 }
 

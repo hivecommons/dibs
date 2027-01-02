@@ -4,7 +4,6 @@ import (
 	"net/http"
 
 	"github.com/hivecommons/dibs/pkg/news"
-	"github.com/hivecommons/dibs/pkg/registry"
 )
 
 // HandleRepoNews returns cached repo news cards newest first. A repo whose
@@ -12,13 +11,8 @@ import (
 func (a *API) HandleRepoNews(w http.ResponseWriter, r *http.Request) {
 	repoID := r.PathValue("org") + "/" + r.PathValue("repo")
 	if a.Registry != nil {
-		rp, err := a.Registry.Get(repoID)
-		if err != nil || !rp.Listed() {
-			if err != nil && err != registry.ErrNotFound {
-				internalError(w, r, err)
-				return
-			}
-			writeError(w, http.StatusNotFound, "repo not found")
+		rp := a.listedRepo(w, r)
+		if rp == nil {
 			return
 		}
 		// News is keyed by the registered spelling.

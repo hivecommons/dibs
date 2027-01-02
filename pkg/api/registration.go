@@ -109,12 +109,12 @@ func (a *API) handleAdminRegistrationModerate(w http.ResponseWriter, r *http.Req
 		return
 	}
 	repoID := r.PathValue("org") + "/" + r.PathValue("repo")
-	prev, err := a.Registry.Get(repoID)
-	if err != nil || prev.Source != registry.SourceSelf {
+	existing, err := a.Registry.Get(repoID)
+	if err != nil || existing.Source != registry.SourceSelf {
 		writeError(w, http.StatusNotFound, "registration not found")
 		return
 	}
-	updated, err := a.Registry.ModerateRegistration(repoID, in.To)
+	updated, prev, err := a.Registry.ModerateRegistration(repoID, in.To)
 	var ve *registry.ValidationError
 	switch {
 	case errors.As(err, &ve):
@@ -130,8 +130,11 @@ func (a *API) handleAdminRegistrationModerate(w http.ResponseWriter, r *http.Req
 	// Tell the registrant what happened, the reason included, so a
 	// rejection is actionable — the same posture as idea moderation. Only
 	// a decision that moved the state notifies; an idempotent re-request
-	// of the state the registration already has stays silent.
-	if updated.RegState != prev.RegState {
+	// of the state the registration already has stays silent. prev comes
+	// from inside ModerateRegistration's lock, so a re-check revocation
+	// landing between the lookup above and the decision cannot make a
+	// genuine transition compare equal and notify nobody.
+	if updated.RegState != prev {
 		a.notifyAdd(updated.Owner, notify.KindModeration,
 			registrationNotice(updated, strings.TrimSpace(in.Reason)), "", updated.RepoID)
 	}

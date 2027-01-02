@@ -290,9 +290,9 @@ func (r *faultRegistry) Get(repoID string) (*registry.RepoProfile, error) {
 	return r.RepoRegistry.Get(repoID)
 }
 
-func (r *faultRegistry) ModerateRegistration(repoID, to string) (*registry.RepoProfile, error) {
+func (r *faultRegistry) ModerateRegistration(repoID, to string) (*registry.RepoProfile, string, error) {
 	if r.moderateErr != nil {
-		return nil, r.moderateErr
+		return nil, "", r.moderateErr
 	}
 	return r.RepoRegistry.ModerateRegistration(repoID, to)
 }

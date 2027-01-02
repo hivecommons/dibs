@@ -1,10 +1,8 @@
 package api
 
 import (
-	"errors"
 	"net/http"
 
-	"github.com/hivecommons/dibs/pkg/registry"
 	qrcode "github.com/skip2/go-qrcode"
 )
 
@@ -14,14 +12,8 @@ const defaultContributeURL = "https://hive.hivecommons.dev/#hives"
 // pointing scanners directly at the hive's contribute page. A repo whose
 // self-registration is not approved is not a listed repo (#928).
 func (a *API) HandleRepoQR(w http.ResponseWriter, r *http.Request) {
-	repoID := r.PathValue("org") + "/" + r.PathValue("repo")
-	rp, err := a.Registry.Get(repoID)
-	if err != nil || !rp.Listed() {
-		if err != nil && !errors.Is(err, registry.ErrNotFound) {
-			internalError(w, r, err)
-			return
-		}
-		writeError(w, http.StatusNotFound, "repo not found")
+	rp := a.listedRepo(w, r)
+	if rp == nil {
 		return
 	}
 	url := rp.ContributeURL

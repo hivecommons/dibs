@@ -265,7 +265,10 @@ func TestRegisterRepoForeignOwner(t *testing.T) {
 
 // TestUnapprovedRegistrationIsNotAVenue pins the acceptance criterion: an
 // unapproved or revoked self-registered repo never appears in matching or
-// list_repos, and it takes no offers, feed or decisions.
+// list_repos. While pending it takes no offers, feed or decisions; once
+// rejected or revoked — ended, with no profile-removal path — offers to it
+// degrade to the external path instead of blocking the flow that worked
+// for the repo before it registered.
 func TestUnapprovedRegistrationIsNotAVenue(t *testing.T) {
 	t.Setenv("DIBS_ADMINS", "root")
 	a, mux := registerFixture(t)
@@ -305,7 +308,7 @@ func TestUnapprovedRegistrationIsNotAVenue(t *testing.T) {
 	}
 
 	// Approve, opt in, and the venue behaves like a hive repo.
-	if _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
+	if _, _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	on := true
@@ -321,20 +324,43 @@ func TestUnapprovedRegistrationIsNotAVenue(t *testing.T) {
 		t.Fatalf("feed on approved: status=%d body=%s", rec.Code, rec.Body.String())
 	}
 
-	// A revoked registration stops being a venue: no new offers on a
-	// fresh idea, no feed.
+	// A revoked registration stops being a venue: no feed, and offers to
+	// the repo degrade to the external path — the same semantics launch
+	// gives a registration that lost its listing — instead of blocking the
+	// flow that worked for the repo before it registered.
 	revoked := &regProof{errs: map[string]error{"outside/project": registry.ErrProofMissing}}
 	if err := reg.RecheckSelfRegistrations(context.Background(), revoked); err != nil {
 		t.Fatalf("recheck: %v", err)
 	}
 	fresh := mustCreate(t, a, "carol", "Second idea", store.VisibilityPublic, store.StatusDraft)
 	rec = do(t, mux, ident("carol"), "POST", "/api/ideas/"+fresh.ID+"/offer", `{"repoID":"outside/project"}`)
-	if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), "not accepting") {
+	if rec.Code != http.StatusOK {
 		t.Fatalf("offer to revoked: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	external := decodeBody[store.Idea](t, rec)
+	if o := external.OfferTo("outside/project"); o == nil || !o.External {
+		t.Fatalf("offer to revoked is not external: %+v", external.Offers)
+	}
+	if external.TargetRepo != "outside/project" {
+		t.Fatalf("TargetRepo = %q, want outside/project", external.TargetRepo)
 	}
 	rec = do(t, mux, ident("bob"), "GET", "/api/repos/outside/project/feed", "")
 	if rec.Code != http.StatusForbidden {
 		t.Fatalf("feed on revoked: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+
+	// An admin-rejected registration degrades the same way: the refusal is
+	// deliberate only while a registration is pending review.
+	if _, _, err := reg.ModerateRegistration("outside/project", registry.RegRejected); err != nil {
+		t.Fatalf("reject: %v", err)
+	}
+	third := mustCreate(t, a, "carol", "Third idea", store.VisibilityPublic, store.StatusDraft)
+	rec = do(t, mux, ident("carol"), "POST", "/api/ideas/"+third.ID+"/offer", `{"repoID":"outside/project"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("offer to rejected: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	if external = decodeBody[store.Idea](t, rec); external.OfferTo("outside/project") == nil || !external.OfferTo("outside/project").External {
+		t.Fatalf("offer to rejected is not external: %+v", external.Offers)
 	}
 }
 
@@ -347,7 +373,7 @@ func TestApprovedSelfRegistrationMatches(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("register: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
+	if _, _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	idea := mustCreate(t, a, "carol", "Widgets for projects", store.VisibilityPublic, store.StatusDraft)
@@ -376,7 +402,7 @@ func TestLaunchFromSelfRegistrationKeepsExternalFooter(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("register: status=%d body=%s", rec.Code, rec.Body.String())
 	}
-	if _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
+	if _, _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	on := true
@@ -442,7 +468,7 @@ func TestPublicRepoSurfacesHideUnapprovedRegistration(t *testing.T) {
 	}
 
 	// Once approved, the surfaces answer for it.
-	if _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
+	if _, _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	rec := httptest.NewRecorder()
@@ -472,7 +498,7 @@ func TestMarketSurfacesExcludeUnapprovedVenue(t *testing.T) {
 	if a.hiveManagedRepo("outside/project") {
 		t.Fatal("unapproved registration counts as a public venue")
 	}
-	if _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
+	if _, _, err := reg.ModerateRegistration("outside/project", registry.RegApproved); err != nil {
 		t.Fatalf("approve: %v", err)
 	}
 	if !a.hiveManagedRepo("outside/project") {

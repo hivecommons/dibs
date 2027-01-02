@@ -32,7 +32,9 @@ with `REPOS_SEED_FILE`, which needs no code.
    filter it) and decide with
    `POST /api/admin/registrations/{org}/{repo}/moderate`
    (`{"to": "approved" | "rejected" | "pending", "reason": "..."}`).
-   The registrant is notified of each decision, the reason included.
+   The registrant is notified of each decision that changes the state (an
+   idempotent re-request of the current state stays silent); a rejection
+   includes the admin's reason, so it is actionable.
 
 3. **The venue behaves like a hive repo.** Once approved, the repo appears
    in `list_repos`, in matching, and on the public repo surfaces. Its
@@ -61,12 +63,18 @@ A registered repo gets a `RepoProfile` with `source: "self"`, an empty
 
 Dibs re-reads every registration's `.dibs.yml` periodically (every six
 hours). Removing the file, or changing it to name someone else, **revokes**
-the registration: the repo disappears from every listing, matching and
-venue behavior (offers, feed, decisions) stop, and the registrant must fix
-the proof and register again — which returns the registration to pending
-for a fresh admin review. A proof that merely could not be read (a network
-or rate-limit failure) never revokes anything; it is retried on the next
-pass. An admin rejection stands until an admin reopens it.
+the registration: the repo disappears from every listing, matching stops,
+and venue behavior (feed, decisions) stops — offers to the repo take the
+external path again, the same one that worked before it registered. The
+registrant must fix the proof and register again — which returns the
+registration to pending for a fresh admin review. A proof that merely could
+not be read (a network or rate-limit failure) never revokes anything; it is
+retried on the next pass. An admin rejection does not lock the repo out
+either: the registrant can address what the admin objected to and register
+again, which likewise returns the registration to pending. Revocation is
+the only state a human cannot set or undo directly — an admin reopens the
+registration by returning it to pending, and the next re-check re-revokes
+it if the proof still fails.
 
 ## Limits of this version
 

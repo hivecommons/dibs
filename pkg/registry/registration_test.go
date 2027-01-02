@@ -44,7 +44,7 @@ func mustRegister(t *testing.T, r *Registry, repoID, actor string) *RepoProfile 
 
 func mustModerateRegistration(t *testing.T, r *Registry, repoID, to string) *RepoProfile {
 	t.Helper()
-	rp, err := r.ModerateRegistration(repoID, to)
+	rp, _, err := r.ModerateRegistration(repoID, to)
 	if err != nil {
 		t.Fatalf("ModerateRegistration(%s, %s): %v", repoID, to, err)
 	}
@@ -138,14 +138,14 @@ func TestModerateRegistration(t *testing.T) {
 	}
 	mustRegister(t, reg, "outside/project", "bob")
 
-	if _, err := reg.ModerateRegistration("hub/managed", RegApproved); !errors.Is(err, ErrNotFound) {
+	if _, _, err := reg.ModerateRegistration("hub/managed", RegApproved); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("hub repo: err = %v, want ErrNotFound", err)
 	}
-	if _, err := reg.ModerateRegistration("missing/repo", RegApproved); !errors.Is(err, ErrNotFound) {
+	if _, _, err := reg.ModerateRegistration("missing/repo", RegApproved); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("missing repo: err = %v, want ErrNotFound", err)
 	}
 	var ve *ValidationError
-	if _, err := reg.ModerateRegistration("outside/project", RegRevoked); !errors.As(err, &ve) {
+	if _, _, err := reg.ModerateRegistration("outside/project", RegRevoked); !errors.As(err, &ve) {
 		t.Fatalf("revoked target: err = %v, want a ValidationError (it is system-only)", err)
 	}
 
@@ -175,11 +175,66 @@ func TestModerateRegistrationPersistFailureRollsBack(t *testing.T) {
 	reg, _ := newTestRegistry(t)
 	mustRegister(t, reg, "outside/project", "bob")
 	reg.path = filepath.Join(reg.path, "missing", "repos.json")
-	if _, err := reg.ModerateRegistration("outside/project", RegApproved); err == nil {
+	if _, _, err := reg.ModerateRegistration("outside/project", RegApproved); err == nil {
 		t.Fatal("expected a persist error")
 	}
 	if rp, _ := reg.Get("outside/project"); rp.RegState != RegPending {
 		t.Fatalf("RegState = %q, want pending after a failed persist", rp.RegState)
+	}
+}
+
+// TestModerateRegistrationReturnsPrev pins the prev return the notify rule
+// relies on: the state the decision replaced, read under the decision's own
+// lock, so a re-check revocation racing the caller's earlier lookup cannot
+// make a genuine transition compare equal and notify nobody.
+func TestModerateRegistrationReturnsPrev(t *testing.T) {
+	reg, _ := newTestRegistry(t)
+	mustRegister(t, reg, "outside/project", "bob")
+	rp, prev, err := reg.ModerateRegistration("outside/project", RegApproved)
+	if err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if prev != RegPending || rp.RegState != RegApproved {
+		t.Fatalf("approve: prev=%q state=%q, want pending→approved", prev, rp.RegState)
+	}
+	// An idempotent re-decision reports the state it left alone.
+	if _, prev, err = reg.ModerateRegistration("outside/project", RegApproved); err != nil || prev != RegApproved {
+		t.Fatalf("idempotent re-approve: prev=%q err=%v, want approved", prev, err)
+	}
+	if _, prev, err = reg.ModerateRegistration("outside/project", RegRejected); err != nil || prev != RegApproved {
+		t.Fatalf("reject: prev=%q err=%v, want approved", prev, err)
+	}
+}
+
+// TestSelfEnded pins the predicate the offer route's degrade-to-external
+// path keys on: only a rejected or revoked self-registration is ended; a
+// pending one is still awaiting review, and hub/seed profiles never are.
+func TestSelfEnded(t *testing.T) {
+	reg, _ := newTestRegistry(t)
+	if err := reg.Merge([]RepoProfile{{RepoID: "hub/managed", HiveID: "h", Owner: "alice"}}); err != nil {
+		t.Fatalf("Merge: %v", err)
+	}
+	mustRegister(t, reg, "self/pending", "bob")
+	mustRegister(t, reg, "self/approved", "bob")
+	mustModerateRegistration(t, reg, "self/approved", RegApproved)
+	mustRegister(t, reg, "self/rejected", "bob")
+	mustModerateRegistration(t, reg, "self/rejected", RegRejected)
+	mustRegister(t, reg, "self/revoked", "bob")
+	reg.repos["self/revoked"].RegState = RegRevoked
+	for repoID, want := range map[string]bool{
+		"hub/managed":   false,
+		"self/pending":  false,
+		"self/approved": false,
+		"self/rejected": true,
+		"self/revoked":  true,
+	} {
+		rp, err := reg.Get(repoID)
+		if err != nil {
+			t.Fatalf("Get(%s): %v", repoID, err)
+		}
+		if got := rp.SelfEnded(); got != want {
+			t.Errorf("SelfEnded(%s) = %v, want %v", repoID, got, want)
+		}
 	}
 }
 
