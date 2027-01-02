@@ -19,9 +19,10 @@ Committing this file does not publish it; publication happens through the
 
 The listing is titled **Dibs (Hive Commons)** to distinguish it from
 unrelated registry entries with the same name, such as the 1stDibs
-marketplace and other coding-agent tools called dibs. Version `0.1.0`
-corresponds to the MCP implementation's `v0.1.0` in
-`pkg/mcpserver/server.go`. The endpoint uses
+marketplace and other coding-agent tools called dibs. Version `0.1.1` is
+the listing version, bumped for every listing change; the MCP
+implementation's `v0.1.0` in `pkg/mcpserver/server.go` moves only when
+the server implementation changes. The endpoint uses
 Streamable HTTP; no installable package is needed. Its optional, secret
 `Authorization` header takes the complete `Bearer <token>` value described
 in the [README](../README.md#token). Approved public ideas and repo venues
@@ -120,7 +121,7 @@ Use this only if the workflow is unavailable.
    curl --fail --silent --show-error \
      'https://registry.modelcontextprotocol.io/v0.1/servers?search=dev.hivecommons%2Fdibs' \
      | jq -e '.servers[]
-       | select(.server.name == "dev.hivecommons/dibs" and .server.version == "0.1.0")
+       | select(.server.name == "dev.hivecommons/dibs" and .server.version == "0.1.1")
        | select(any(.server.remotes[];
            .type == "streamable-http" and .url == "https://dibs.hivecommons.dev/mcp"))'
    ```

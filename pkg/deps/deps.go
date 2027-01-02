@@ -10,6 +10,7 @@
 package deps
 
 import (
+	"github.com/hivecommons/dibs/pkg/agenttoken"
 	"github.com/hivecommons/dibs/pkg/history"
 	"github.com/hivecommons/dibs/pkg/match"
 	"github.com/hivecommons/dibs/pkg/news"
@@ -38,6 +39,10 @@ type Deps struct {
 	Issues *settle.HTTPClient
 	// Notify is the in-app notification store (nil disables).
 	Notify *notify.Store
+	// AgentTokens issues and revokes the durable credentials the MCP
+	// endpoint and the ingest pollers authenticate with (nil disables —
+	// tests only; main always wires it).
+	AgentTokens *agenttoken.Store
 	// Limiter meters idea creation, intake, refinement and edits per ideator
 	// (nil disables rate limiting — tests only; main always wires it).
 	Limiter *ratelimit.Limiter

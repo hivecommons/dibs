@@ -88,6 +88,7 @@ Implemented in `pkg/ratelimit`. Starting defaults, each overridable by the
 | Upload extraction or transcription (`POST /api/intake`; `POST /api/intake/audio`, once per recording) | 10 attempts / hour and 30 / 24 hours |
 | Refinement (`POST /api/refine`) | 10 attempts / hour and 30 / 24 hours |
 | Author content edits / resubmissions, across ideas (`PUT /api/ideas/{id}` that changes title or body) | 20 attempts / hour and 60 / 24 hours |
+| Agent-token minting (`POST /api/agent-tokens`) | 10 attempts / hour and 30 / 24 hours |
 | Repo self-registration (`POST /api/repos/{org}/{repo}/register`) | 3 attempts / hour and 10 / 24 hours |
 
 A chunked recording is charged when it starts; its chunks and finish are free.
@@ -98,6 +99,13 @@ nothing. `PUT` replaces the whole idea, so a request that omits `title` or
 `body` counts as changing it: it is charged, then rejected. A refused `submit_idea` call answers HTTP 429 itself, because
 clients such as `dibs ingest` see only the status; inside a JSON-RPC batch it
 is a tool error, so calls in the batch that succeeded are still reported.
+
+Agent-token minting is charged even though the store write itself is cheap, so
+a client cannot loop mint and revoke for unbounded fsynced writes (the
+10-active-tokens cap per owner already bounds the useful work). Revoking
+(`DELETE /api/agent-tokens/{id}`) is deliberately free: it only shrinks the
+store, and a leaked token must stay revocable after its owner's mint budget
+is spent.
 
 Key counters by the server-verified canonical author identity (GitHub login
 normalization or provider-qualified subject), never client-supplied author,

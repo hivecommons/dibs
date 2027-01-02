@@ -42,10 +42,11 @@ set -eu
 # Number of verified pre-rollout backups kept in BACKUP_DIR; older ones are
 # deleted after a new backup verifies.
 : "${BACKUP_RETENTION_COUNT:=30}"
-# Space-separated files the running pod rewrites often (a derived cache and
-# the per-ideator rate-limit counters); a checksum change between the
-# manifest and the tar is tolerated for these only.
-: "${BACKUP_VOLATILE_FILES:=repo-news.json rate-limits.json}"
+# Space-separated files the running pod rewrites often (a derived cache, the
+# per-ideator rate-limit counters, and the hashed agent credentials rewritten
+# by mint/revoke/last-used bumps); a checksum change between the manifest and
+# the tar is tolerated for these only.
+: "${BACKUP_VOLATILE_FILES:=repo-news.json rate-limits.json agent-tokens.json}"
 : "${ISSUE_LABEL:=auto-rollout}"
 # Optional: issue number that gets a comment on every successful rollout.
 : "${REPORT_ISSUE:=}"

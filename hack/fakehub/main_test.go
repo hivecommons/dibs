@@ -119,3 +119,21 @@ func TestUnknownRouteIs404(t *testing.T) {
 		t.Fatalf("status = %d, want 404", resp.StatusCode)
 	}
 }
+
+func TestWhoAmI_ResolvesBearerThroughAuthClient(t *testing.T) {
+	srv := httptest.NewServer(newHandler())
+	defer srv.Close()
+
+	c := &auth.HTTPHubClient{BaseURL: srv.URL, Client: srv.Client()}
+	id, err := c.WhoAmIBearer(context.Background(), "alice")
+	if err != nil {
+		t.Fatalf("WhoAmIBearer: %v", err)
+	}
+	if id.Username != "alice" || id.DisplayName != "Dev alice" {
+		t.Fatalf("identity = %+v, want the dev user named by the token", *id)
+	}
+
+	if _, err := c.WhoAmIBearer(context.Background(), ""); !errors.Is(err, auth.ErrUnauthenticated) {
+		t.Fatalf("WhoAmIBearer(\"\") err = %v, want ErrUnauthenticated", err)
+	}
+}

@@ -11,6 +11,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/hivecommons/dibs/pkg/agenttoken"
 	"github.com/hivecommons/dibs/pkg/auth"
 	"github.com/hivecommons/dibs/pkg/deps"
 	"github.com/hivecommons/dibs/pkg/match"
@@ -113,9 +114,10 @@ func serveInstructions(w http.ResponseWriter, r *http.Request, basePath string) 
 	}
 	endpoint := html.EscapeString(scheme + "://" + r.Host + r.URL.Path)
 	home := html.EscapeString(strings.TrimRight(basePath, "/") + "/")
+	mintURL := html.EscapeString(scheme + "://" + r.Host + strings.TrimRight(basePath, "/") + "/api/agent-tokens")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	fmt.Fprintf(w, instructionsHTML, endpoint, endpoint, home, endpoint)
+	fmt.Fprintf(w, instructionsHTML, endpoint, endpoint, mintURL, home, endpoint)
 }
 
 const instructionsHTML = `<!DOCTYPE html>
@@ -151,8 +153,12 @@ client at it to submit ideas to Dibs from inside your agent.</p>
   }
 }</code></pre>
 <h2>Token</h2>
-<p>Use a GitHub token for the account you sign in to the hub with
-(<code>gh auth token</code> prints one). Read-only tools work without a token.</p>
+<p>Use a Dibs agent token for anything unattended (cron pollers, saved MCP
+configs): mint one with <code>curl -X POST -H "Authorization: Bearer $(gh auth
+token)" -d '{"name":"my agent"}' %s</code> — it never expires with your browser
+session and you can revoke it any time. A GitHub token for the account you
+sign in to the hub with (<code>gh auth token</code> prints one) also works.
+Read-only tools work without a token.</p>
 <h2>Connectors</h2>
 <p>Claude Desktop and ChatGPT both accept a remote MCP server: add a custom
 connector pointing at this URL, and set the <code>Authorization</code> header
@@ -358,6 +364,24 @@ func (t *tools) identity(ctx context.Context, req *mcpsdk.CallToolRequest) (*aut
 	token := bearerToken(req)
 	if token == "" {
 		return nil, auth.ErrUnauthenticated
+	}
+	// A Dibs-issued agent token (hivecommons/dibs#926) is verified locally
+	// and never forwarded to the hub: it is scoped to this MCP surface, so
+	// an unattended client keeps working after the hub session that minted
+	// it has ended. Anything else takes the hub paths unchanged.
+	if strings.HasPrefix(token, agenttoken.TokenPrefix) {
+		if t.cfg.AgentTokens == nil {
+			return nil, auth.ErrUnauthenticated
+		}
+		owner, err := t.cfg.AgentTokens.Verify(token)
+		switch {
+		case err == nil:
+			return &auth.Identity{Username: owner, Admin: auth.IsAdmin(owner)}, nil
+		case errors.Is(err, agenttoken.ErrUnverified):
+			return nil, auth.ErrUnauthenticated
+		default:
+			return nil, err
+		}
 	}
 	if verifier, ok := t.cfg.Hub.(auth.BearerHubClient); ok {
 		id, err := verifier.WhoAmIBearer(ctx, token)

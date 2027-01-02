@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/hivecommons/dibs/pkg/agenttoken"
 	"github.com/hivecommons/dibs/pkg/deps"
 	"github.com/hivecommons/dibs/pkg/history"
 	"github.com/hivecommons/dibs/pkg/match"
@@ -102,6 +103,17 @@ type RateLimiter interface {
 	Reserve(op ratelimit.Op, user string) error
 }
 
+// AgentTokenStore is the agent-credential surface pkg/api manages: minting,
+// listing and revoking the durable tokens non-interactive clients
+// authenticate with (see pkg/agenttoken). A nil AgentTokenStore disables the
+// write routes and degrades the listing to empty.
+type AgentTokenStore interface {
+	Create(owner, name string) (agenttoken.Token, string, error)
+	ListByOwner(owner string) []agenttoken.Token
+	Revoke(owner, id string) (bool, error)
+	RevokeAny(id string) (bool, error)
+}
+
 // NewFromConfig builds an API from the concrete, possibly-nil dependency
 // pointers callers wire up (mirrors server.Config). It exists because a nil
 // *T assigned directly into an interface field produces a non-nil interface
@@ -147,6 +159,9 @@ func NewFromDeps(d deps.Deps) *API {
 	}
 	if d.Limiter != nil {
 		a.Limiter = d.Limiter
+	}
+	if d.AgentTokens != nil {
+		a.AgentTokens = d.AgentTokens
 	}
 	if d.Proof != nil {
 		a.Proof = d.Proof

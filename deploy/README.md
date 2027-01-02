@@ -150,9 +150,9 @@ Settings (CronJob env, all with defaults in `autodeploy.sh`):
 `BACKUP_RETENTION_COUNT` (30), `REPORT_ISSUE` (567), `DRY_RUN` (false),
 `ROLLOUT_TIMEOUT` (300s), `HEALTH_TIMEOUT_SECONDS` (180),
 `HEALTH_INTERVAL_SECONDS` (10), `HEALTH_REQUIRED_SUCCESSES` (3),
-`BACKUP_VOLATILE_FILES` (`repo-news.json rate-limits.json`: a cache and the
-rate-limit counters, which the app rewrites often, so their checksums may
-change during the copy).
+`BACKUP_VOLATILE_FILES` (`repo-news.json rate-limits.json agent-tokens.json`:
+a cache, the rate-limit counters, and the hashed agent credentials, which the
+app rewrites often, so their checksums may change during the copy).
 
 **Pin-bump PR checks.** `pin-bump.yml` opens and pushes the bot PR with a
 GitHub App installation token when the repository secrets `GH_APP_ID` and
@@ -239,11 +239,17 @@ files from its own copy, so during that window:
   from the file, and if it then rewrites `ideas/index.json` the row stays
   public on disk, because reconcile never corrects an existing row (the
   index rebuild in step 5 below repairs this one);
-- writes to `notifications.json`, `repos.json`, `repo-news.json` and
-  `repo-history.json` from one pod can be overwritten by the other; the
-  background syncs rebuild the hub- and GitHub-derived parts once the
-  window closes, but not owner-edited registry fields or notifications
-  (see the closing notes);
+- writes to `notifications.json`, `repos.json`, `repo-news.json`,
+  `repo-history.json` and `agent-tokens.json` from one pod can be
+  overwritten by the other; the background syncs rebuild the hub- and
+  GitHub-derived parts once the window closes, but not owner-edited
+  registry fields or notifications (see the closing notes). For
+  `agent-tokens.json` the dangerous direction is a revocation: a token
+  revoked on one pod is still verified by the other, whose next persist
+  of the file (any mint, or the hourly `lastUsed` bump of another of
+  the owner's tokens) restores the revoked record on disk — a
+  revocation is only guaranteed once a single pod remains
+  (runbooks/incident-response.md, section 15);
 - each pod counts per-ideator rate limits in its own memory and overwrites
   the other's `rate-limits.json`, so attempts made during the window may go
   uncounted; the budgets are correct again once one pod remains;

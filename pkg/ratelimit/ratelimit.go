@@ -38,17 +38,24 @@ const (
 	OpRefine Op = "refine"
 	// OpEdit is one change to an idea's content, across all the author's ideas.
 	OpEdit Op = "edit"
+	// OpAgentToken is minting an agent token. The store write is cheap but
+	// fsynced, so the loop is bounded like every other persisting write.
+	// Revoking an agent token is deliberately not charged: a revoke only
+	// shrinks the store, and a leaked token must stay revocable after the
+	// mint budget is spent.
+	OpAgentToken Op = "agent_token"
 	// OpRegister is registering a repo as a matching venue (#928).
 	OpRegister Op = "register"
 )
 
 // opNouns completes "You have reached the limit for ...".
 var opNouns = map[Op]string{
-	OpCreate:   "new ideas",
-	OpIntake:   "uploads and recordings",
-	OpRefine:   "AI refinements",
-	OpEdit:     "idea edits",
-	OpRegister: "repo registrations",
+	OpCreate:     "new ideas",
+	OpIntake:     "uploads and recordings",
+	OpRefine:     "AI refinements",
+	OpEdit:       "idea edits",
+	OpAgentToken: "agent token mints",
+	OpRegister:   "repo registrations",
 }
 
 const (
@@ -67,11 +74,14 @@ type Budget struct {
 // DefaultBudgets are the starting defaults of the trust design.
 func DefaultBudgets() map[Op]Budget {
 	return map[Op]Budget{
-		OpCreate:   {PerHour: 5, PerDay: 20},
-		OpIntake:   {PerHour: 10, PerDay: 30},
-		OpRefine:   {PerHour: 10, PerDay: 30},
-		OpEdit:     {PerHour: 20, PerDay: 60},
-		OpRegister: {PerHour: 3, PerDay: 10},
+		OpCreate: {PerHour: 5, PerDay: 20},
+		OpIntake: {PerHour: 10, PerDay: 30},
+		OpRefine: {PerHour: 10, PerDay: 30},
+		OpEdit:   {PerHour: 20, PerDay: 60},
+		// Minting is a one-time setup action; the cap of 10 active tokens
+		// per owner already bounds the useful work.
+		OpAgentToken: {PerHour: 10, PerDay: 30},
+		OpRegister:   {PerHour: 3, PerDay: 10},
 	}
 }
 

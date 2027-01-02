@@ -31,6 +31,7 @@ var apiRouteSegments = map[string]bool{
 	"repos":         true,
 	"refine":        true,
 	"notifications": true,
+	"agent-tokens":  true,
 	"credits":       true,
 	"leaderboard":   true,
 	"ticker":        true,

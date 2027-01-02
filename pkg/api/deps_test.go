@@ -3,6 +3,7 @@ package api
 import (
 	"testing"
 
+	"github.com/hivecommons/dibs/pkg/agenttoken"
 	"github.com/hivecommons/dibs/pkg/deps"
 	"github.com/hivecommons/dibs/pkg/history"
 	"github.com/hivecommons/dibs/pkg/match"
@@ -107,6 +108,18 @@ func TestNewFromDeps_WiresSharedDepsAndGuardsNils(t *testing.T) {
 	}
 	if a.History != nil || a.News != nil || a.Settler != nil || a.Notify != nil {
 		t.Errorf("unset deps should stay nil interfaces: %#v %#v %#v %#v", a.History, a.News, a.Settler, a.Notify)
+	}
+	if a.AgentTokens != nil {
+		t.Errorf("unset AgentTokens should stay a nil interface: %#v", a.AgentTokens)
+	}
+
+	tokens, err := agenttoken.New(t.TempDir())
+	if err != nil {
+		t.Fatalf("agenttoken.New: %v", err)
+	}
+	wired := NewFromDeps(deps.Deps{AgentTokens: tokens})
+	if wired.AgentTokens != AgentTokenStore(tokens) {
+		t.Errorf("AgentTokens not wired: got %#v", wired.AgentTokens)
 	}
 
 	empty := NewFromDeps(deps.Deps{})

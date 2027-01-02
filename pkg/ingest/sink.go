@@ -20,8 +20,9 @@ var sinkImpl = &mcpsdk.Implementation{Name: "dibs-ingest", Version: "v1"}
 type DibsSink struct {
 	// Endpoint is the Dibs MCP URL, e.g. https://dibs.hivecommons.dev/mcp.
 	Endpoint string
-	// Token is the hub bearer token. It is only ever sent in the
-	// Authorization header, never logged.
+	// Token is the bearer credential (an agent token is recommended for
+	// unattended pollers; a hub-accepted token also works). It is only ever
+	// sent in the Authorization header, never logged.
 	Token string
 	// Transport defaults to http.DefaultTransport.
 	Transport http.RoundTripper

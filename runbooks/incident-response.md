@@ -54,7 +54,7 @@ is not yet known. If a recent merge is the obvious cause, go straight to
 | Write routes return 5xx while reads succeed, or the `readyz store ping failed` `err` reads `no space left on device` / `disk quota exceeded` | data volume full | Follow [section 8](#8-data-volume-full). |
 | Creating, uploading, refining or editing ideas returns 503 while reads succeed, with `rate limit store failed` in the logs | `rate-limits.json` cannot be written, so metered work is refused | Read the line's `err`. `no space left on device` or `disk quota exceeded`: follow [section 8](#8-data-volume-full). Otherwise check the ownership (65532:65532) and mode of `/data` and the mount. |
 | Errors began right after a rollout | bad release | Follow [release-rollback.md](release-rollback.md). |
-| Pod restarting | crash, OOM or a corrupt store file | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. If the log says `corrupt <file>` or `reading <file>: ... permission denied` for a `DATA_DIR` store (`rate-limits.json`, `ideas/index.json`, `repo-history.json`, `repo-news.json`, `cncf-catalog.json`, `repos.json`, `notifications.json`), find its row in [data-recovery.md](data-recovery.md#decide). |
+| Pod restarting | crash, OOM or a corrupt store file | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. If the log says `corrupt <file>` or `reading <file>: ... permission denied` for a `DATA_DIR` store (`rate-limits.json`, `ideas/index.json`, `repo-history.json`, `repo-news.json`, `cncf-catalog.json`, `repos.json`, `notifications.json`, `agent-tokens.json`), find its row in [data-recovery.md](data-recovery.md#decide). |
 | A new or edited idea is visible to its author only; no matching or offers | it is waiting for moderation review, or no admin is configured | Follow [section 10](#10-idea-moderation-queue). |
 | Document uploads all return 400 `could not extract text from document` while other routes work, and `DibsIntakeExtractionFailing` is firing (or `worker_error` climbs on `dibs_intake_extraction_total`) | the extraction worker is broken — timed out, killed on its memory budget, or a bad binary after a rollout | Follow [section 11](#11-intake-extraction-failures). |
 | Voice (audio) uploads all return 502 `audio transcription failed` while other routes work, and `DibsIntakeTranscriptionFailing` is firing (or `upstream_error` climbs on `dibs_intake_transcription_total`) | the speech-to-text upstream is failing every request — an expired `DIBS_STT_KEY` (401/403) or quota exhaustion (429) | Follow [section 14](#14-intake-transcription-failures). |
@@ -312,8 +312,11 @@ that idea's clock, so read it as a lower bound on the wait.
    kubectl -n dibs rollout restart deploy/dibs
    ```
 
-3. Review the queue as one of those logins. The admin API takes the Hive Hub
-   session cookie only. Put its value in `HUB_SESSION` without leaving it in
+3. Review the queue as one of those logins. The admin API authenticates like
+   the rest of the private API: the Hive Hub session cookie, or any
+   hub-accepted bearer token (`Authorization: Bearer $(gh auth token)`).
+   Dibs-issued agent tokens are scoped to the MCP endpoint and are rejected
+   here. Put the session value in `HUB_SESSION` without leaving it in
    the shell history (`read -rs HUB_SESSION`), and never paste it into an issue:
 
    ```sh
@@ -464,3 +467,39 @@ that is not JSON (a proxy page; also answered 500).
 4. Users can still submit ideas as text or documents while voice intake is
    down; there is no stopgap that restores transcription without the STT
    credential or network being fixed.
+
+## 15. Leaked agent token, or a user who lost hub access
+
+Agent tokens (`dibs_…`) never expire and are verified by Dibs itself, without
+the hub, so removing someone from the hub does not cut off their tokens.
+Revoke them here. The admin routes need an admin login (`DIBS_ADMINS`) and a
+hub-accepted bearer token or session cookie; agent tokens are rejected on them.
+
+1. List the user's tokens (no secrets are returned) and note the `id` of the
+   leaked one, or of every one for an offboarded user:
+
+   ```sh
+   curl -fsS -H "Authorization: Bearer $(gh auth token)" \
+     '<base>/api/admin/agent-tokens?owner=<login>'
+   ```
+
+2. Revoke each one (idempotent; takes effect on the next request):
+
+   ```sh
+   curl -fsS -X DELETE -H "Authorization: Bearer $(gh auth token)" \
+     '<base>/api/admin/agent-tokens/<id>'
+   ```
+
+3. Confirm: the listing shows `revokedAt`, and the client now fails with
+   `auth: not authenticated`. Review the user's recent ideas in the moderation
+   queue (section 10) for anything submitted with the leaked token; `lastUsed`
+   in the listing shows when it was last seen.
+4. Owners can revoke their own tokens with `DELETE /api/agent-tokens/{id}`.
+
+A revocation is only guaranteed once a single pod remains. During a two-pod
+window (a rollout overlap, or the drain procedure in
+[deploy/README.md](../deploy/README.md)), the pod that did not handle the
+revoke still verifies the token from its in-memory copy, and its next persist
+of `agent-tokens.json` (any mint, or the hourly `lastUsed` bump of another of
+the owner's tokens) restores the revoked record on disk. Confirm the old pod
+is gone before closing the incident.

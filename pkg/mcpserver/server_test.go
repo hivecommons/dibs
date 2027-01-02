@@ -145,6 +145,18 @@ func TestBrowserGETServesInstructions(t *testing.T) {
 	}
 }
 
+func TestInstructionsMintURLIsAbsolute(t *testing.T) {
+	h := NewHandler(Config{BasePath: "/tools/dibs"})
+	req := httptest.NewRequest(http.MethodGet, "https://dibs.hivecommons.dev/mcp", nil)
+	req.Header.Set("Accept", "text/html")
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	want := `https://dibs.hivecommons.dev/tools/dibs/api/agent-tokens</code>`
+	if !strings.Contains(rec.Body.String(), want) {
+		t.Fatalf("mint command missing absolute URL %s:\n%s", want, rec.Body.String())
+	}
+}
+
 func TestInstructionsHomeLinkHonorsBasePath(t *testing.T) {
 	cases := []struct{ basePath, want string }{
 		{"", `<a href="/">`},
