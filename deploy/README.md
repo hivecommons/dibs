@@ -239,11 +239,17 @@ files from its own copy, so during that window:
   from the file, and if it then rewrites `ideas/index.json` the row stays
   public on disk, because reconcile never corrects an existing row (the
   index rebuild in step 5 below repairs this one);
-- writes to `notifications.json`, `repos.json`, `repo-news.json` and
-  `repo-history.json` from one pod can be overwritten by the other; the
-  background syncs rebuild the hub- and GitHub-derived parts once the
-  window closes, but not owner-edited registry fields or notifications
-  (see the closing notes);
+- writes to `notifications.json`, `repos.json`, `repo-news.json`,
+  `repo-history.json` and `agent-tokens.json` from one pod can be
+  overwritten by the other; the background syncs rebuild the hub- and
+  GitHub-derived parts once the window closes, but not owner-edited
+  registry fields or notifications (see the closing notes). For
+  `agent-tokens.json` the dangerous direction is a revocation: a token
+  revoked on one pod is still verified by the other, whose next persist
+  of the file (any mint, or the hourly `lastUsed` bump of another of
+  the owner's tokens) restores the revoked record on disk — a
+  revocation is only guaranteed once a single pod remains
+  (runbooks/incident-response.md, section 15);
 - each pod counts per-ideator rate limits in its own memory and overwrites
   the other's `rate-limits.json`, so attempts made during the window may go
   uncounted; the budgets are correct again once one pod remains;

@@ -54,7 +54,7 @@ is not yet known. If a recent merge is the obvious cause, go straight to
 | Write routes return 5xx while reads succeed, or the `readyz store ping failed` `err` reads `no space left on device` / `disk quota exceeded` | data volume full | Follow [section 8](#8-data-volume-full). |
 | Creating, uploading, refining or editing ideas returns 503 while reads succeed, with `rate limit store failed` in the logs | `rate-limits.json` cannot be written, so metered work is refused | Read the line's `err`. `no space left on device` or `disk quota exceeded`: follow [section 8](#8-data-volume-full). Otherwise check the ownership (65532:65532) and mode of `/data` and the mount. |
 | Errors began right after a rollout | bad release | Follow [release-rollback.md](release-rollback.md). |
-| Pod restarting | crash, OOM or a corrupt store file | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. If the log says `corrupt <file>` or `reading <file>: ... permission denied` for a `DATA_DIR` store (`rate-limits.json`, `ideas/index.json`, `repo-history.json`, `repo-news.json`, `cncf-catalog.json`, `repos.json`, `notifications.json`), find its row in [data-recovery.md](data-recovery.md#decide). |
+| Pod restarting | crash, OOM or a corrupt store file | `kubectl -n dibs describe pod` for last state; `kubectl -n dibs logs --previous`. If the log says `corrupt <file>` or `reading <file>: ... permission denied` for a `DATA_DIR` store (`rate-limits.json`, `ideas/index.json`, `repo-history.json`, `repo-news.json`, `cncf-catalog.json`, `repos.json`, `notifications.json`, `agent-tokens.json`), find its row in [data-recovery.md](data-recovery.md#decide). |
 | A new or edited idea is visible to its author only; no matching or offers | it is waiting for moderation review, or no admin is configured | Follow [section 10](#10-idea-moderation-queue). |
 | Document uploads all return 400 `could not extract text from document` while other routes work, and `DibsIntakeExtractionFailing` is firing (or `worker_error` climbs on `dibs_intake_extraction_total`) | the extraction worker is broken — timed out, killed on its memory budget, or a bad binary after a rollout | Follow [section 11](#11-intake-extraction-failures). |
 | Voice (audio) uploads all return 502 `audio transcription failed` while other routes work, and `DibsIntakeTranscriptionFailing` is firing (or `upstream_error` climbs on `dibs_intake_transcription_total`) | the speech-to-text upstream is failing every request — an expired `DIBS_STT_KEY` (401/403) or quota exhaustion (429) | Follow [section 14](#14-intake-transcription-failures). |
@@ -495,3 +495,11 @@ hub-accepted bearer token or session cookie; agent tokens are rejected on them.
    queue (section 10) for anything submitted with the leaked token; `lastUsed`
    in the listing shows when it was last seen.
 4. Owners can revoke their own tokens with `DELETE /api/agent-tokens/{id}`.
+
+A revocation is only guaranteed once a single pod remains. During a two-pod
+window (a rollout overlap, or the drain procedure in
+[deploy/README.md](../deploy/README.md)), the pod that did not handle the
+revoke still verifies the token from its in-memory copy, and its next persist
+of `agent-tokens.json` (any mint, or the hourly `lastUsed` bump of another of
+the owner's tokens) restores the revoked record on disk. Confirm the old pod
+is gone before closing the incident.
