@@ -211,6 +211,62 @@ func TestGitHubGetIssueRateLimit(t *testing.T) {
 	}
 }
 
+// TestGitHubGetIssueTruncatedBody pins the read-failure arm: a body shorter
+// than its Content-Length is a transport error, never ErrIssueNotFound, so a
+// cut-off response cannot be mistaken for a missing issue.
+func TestGitHubGetIssueTruncatedBody(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		// Promise more bytes than we send: the client's read sees an
+		// unexpected EOF once the server closes the connection.
+		w.Header().Set("Content-Length", "100")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("{"))
+	}))
+	defer srv.Close()
+
+	g := &GitHub{BaseURL: srv.URL}
+	_, err := g.GetIssue(context.Background(), "org/repo", 1)
+	if err == nil || !strings.Contains(err.Error(), "reading github response") {
+		t.Fatalf("truncated body: err=%v, want reading github response error", err)
+	}
+	if errors.Is(err, ErrIssueNotFound) {
+		t.Fatalf("truncated body: err=%v, must not be ErrIssueNotFound", err)
+	}
+}
+
+// TestGitHubReadRepoFileRateLimit mirrors the GetIssue back-off for file
+// reads: a limited response is observed, and the next read returns a
+// rate-limited error without another request.
+func TestGitHubReadRepoFileRateLimit(t *testing.T) {
+	var reqs atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		reqs.Add(1)
+		w.Header().Set("Retry-After", "60")
+		w.WriteHeader(http.StatusTooManyRequests)
+	}))
+	defer srv.Close()
+
+	var limits ghrate.Keyed
+	l := limits.For("github.com")
+	base := time.Unix(1_700_000_000, 0)
+	l.Now = func() time.Time { return base }
+	g := &GitHub{BaseURL: srv.URL, Limits: &limits}
+	ctx := context.Background()
+
+	if _, err := g.ReadRepoFile(ctx, "org/repo", "README.md"); err == nil {
+		t.Fatal("limited response: err=nil, want status error")
+	}
+	if got := reqs.Load(); got != 1 {
+		t.Fatalf("requests = %d, want 1", got)
+	}
+	if _, err := g.ReadRepoFile(ctx, "org/repo", "README.md"); err == nil || !strings.Contains(err.Error(), "rate-limited") {
+		t.Fatalf("backed-off read: err=%v, want rate-limited error", err)
+	}
+	if got := reqs.Load(); got != 1 {
+		t.Fatalf("requests during back-off = %d, want 1", got)
+	}
+}
+
 // TestGitHubGetIssueBuildError covers an API base that cannot form a
 // request at all.
 func TestGitHubGetIssueBuildError(t *testing.T) {
