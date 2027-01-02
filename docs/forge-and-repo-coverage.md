@@ -62,8 +62,16 @@ repo ID to a forge and calls:
 `VerifyFiledIssue` stays forge-neutral. On a forge other than GitHub the login
 comparison is skipped, because the Dibs identity is a hub or GitHub identity.
 Attribution then rests on the `IdeaMarker`, which is what already happens for
-ideators who did not sign in with GitHub. `ghrate` becomes per-host, so a rate
-limit on one forge never pauses reads on another.
+ideators who did not sign in with GitHub. The residual is stated plainly: the
+marker binds an issue to an *idea*, not to an author, and the idea ID it
+embeds is public through the idea listings, so anyone can construct the marker
+text. Today marker-only verification applies only to ideators with no GitHub
+login to compare (`settle.githubLogin`); D2 extends it to every non-GitHub
+settlement, including ideators who do hold a GitHub identity. A non-GitHub
+settlement therefore verifies issue-to-idea, not issue-to-author. Only the
+idea's author can complete the confirm step, which is what keeps a
+constructed marker from letting anyone else settle the idea. `ghrate` becomes
+per-host, so a rate limit on one forge never pauses reads on another.
 
 The legacy token path (`DIBS_GITHUB_TOKEN`) stays GitHub-only. New forges get
 only the matchmaker flow.
@@ -76,8 +84,21 @@ project on it asks. A maintainer request on an issue counts as asking. The
 forge must allow anonymous reads of public issues and offer a prefilled
 new-issue URL. gitlab.com, Forgejo and Gitea instances such as codeberg.org
 qualify. Self-hosted instances are allowed only through an operator allow-list
-of hosts, so a pasted URL can never make Dibs fetch from an arbitrary host
+of hosts, so no user input can ever make Dibs fetch from an arbitrary host
 (SSRF).
+
+The allow-list is enforced at forge resolution, and it covers every
+host-bearing input, not only pasted issue URLs. Once D1 makes repo IDs
+forge-qualified, a repo ID carries a host too: an external offer stores a
+user-chosen `{host}/{path}` in `idea.TargetRepo`, which verify later fetches,
+and a D4 registration reads `.dibs.yml` anonymously from a user-registered
+host before an admin has approved it, and again on every re-check. Today no
+user input selects a fetch host (`settle.ValidateIssueURL` pins pasted URLs to
+github.com, and the GitHub client's base URL is fixed at `api.github.com`);
+the allow-list is what keeps that true once hosts travel inside repo IDs.
+Repo IDs with multi-segment paths, as GitLab has, must also pass per-segment
+validation at forge resolution, so a repo ID cannot smuggle `..`, `?` or `#`
+into the API path that `GetIssue` builds from it.
 
 ### D4. Non-hive repos join the registry by owner-verified registration
 
@@ -94,8 +115,10 @@ README's "Later: non-hive receptor repos" entry.
   Hub-synced repos are `hub` and seeded repos are `seed`. It has an empty
   `HiveID`, and `Owner` is the verified registrant. Hub syncs never overwrite
   or drop `self` profiles. If the hub later reports the same repo, the hub
-  profile wins and the local owner fields are kept, the same way `Merge`
-  treats them today.
+  profile wins and the locally edited fields (`AcceptingIdeas`, `Topics`,
+  `Appetite`, `PassedIdeas`) are kept, the same way `Merge` treats them today.
+  `Owner` is not one of those fields: `Merge` overwrites it with the hub's
+  value, so a hub takeover replaces the registrant.
 - A new registration starts out not listed. An admin approves it, with the
   same review posture as [idea moderation](idea-intake-trust.md), before it
   appears in matching or in `list_repos`. Registrations are rate-limited
@@ -125,11 +148,17 @@ Each item is tracked separately and can merge on its own:
    abstraction for settlement (D1, D2). It introduces the `Forge` interface
    and a GitHub implementation, and moves `pkg/settle`, the catalog's repo URL
    and `ghrate` behind it. GitHub users see no change. Tests must keep the
-   existing GitHub URL, verify and uniqueness cases.
+   existing GitHub URL, verify and uniqueness cases. Its acceptance criteria
+   include the D3 host checks: forge resolution rejects every host-bearing
+   input — repo ID or pasted URL — whose host is not a known forge or, for a
+   self-hosted instance, on the operator allow-list, and multi-segment repo
+   IDs pass per-segment validation before any API path is built from them.
 2. [#928](https://github.com/hivecommons/dibs/issues/928) adds owner-verified
    registration of non-hive repos as matching venues (D4). It needs the
    `Source` field, the `.dibs.yml` proof, admin approval, and persistence
    across hub syncs. It depends on #927 only for the proof-file read, and the
-   first version can be GitHub-only.
+   first version can be GitHub-only. Every proof-file read — the initial one
+   before admin approval and each re-check — goes through the same
+   forge-resolution host check, which is part of its acceptance criteria.
 3. The first non-GitHub forge (D3) has no issue yet. It is filed when a real
    receiving project asks for it, and it names the forge and the project.
