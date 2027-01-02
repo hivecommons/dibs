@@ -103,6 +103,12 @@ func (a *API) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if idea.TargetRepo == "" {
+		// An offer to a registered venue only sets the target once the
+		// owner accepts, so an offered idea without one is waiting on that.
+		if idea.Status == store.StatusOffered {
+			writeError(w, http.StatusBadRequest, "idea must be accepted before launching the issue")
+			return
+		}
 		writeError(w, http.StatusBadRequest, "idea has no target repo")
 		return
 	}

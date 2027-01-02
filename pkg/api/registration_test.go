@@ -425,7 +425,7 @@ func TestPublicRepoSurfacesHideUnapprovedRegistration(t *testing.T) {
 	} {
 		t.Run(h.name, func(t *testing.T) {
 			rec := httptest.NewRecorder()
-			h.call(rec, repoPathReq("GET /api/repos/outside/project/"+h.name, "outside", "project"))
+			h.call(rec, repoPathReq("/api/repos/outside/project/"+h.name, "outside", "project"))
 			if rec.Code != http.StatusNotFound {
 				t.Fatalf("status=%d body=%s, want 404", rec.Code, rec.Body.String())
 			}

@@ -153,8 +153,8 @@ func TestModerateRegistration(t *testing.T) {
 	if !approved.Listed() {
 		t.Fatal("approved registration is not listed")
 	}
-	if got := listedIDs(reg.List(false)); len(got) != 1 || got[0] != "outside/project" {
-		t.Fatalf("List = %v, want the approved registration", got)
+	if got := listedIDs(reg.List(false)); len(got) != 2 || got[1] != "outside/project" {
+		t.Fatalf("List = %v, want the hub repo and the approved registration", got)
 	}
 	// Idempotent re-decision keeps the state and returns the profile.
 	if rp := mustModerateRegistration(t, reg, "outside/project", RegApproved); rp.RegState != RegApproved {
@@ -164,7 +164,7 @@ func TestModerateRegistration(t *testing.T) {
 	if rejected.Listed() || rejected.RegState != RegRejected {
 		t.Fatalf("rejected registration: %+v", rejected)
 	}
-	if got := listedIDs(reg.List(false)); len(got) != 0 {
+	if got := listedIDs(reg.List(false)); len(got) != 1 || got[0] != "hub/managed" {
 		t.Fatalf("List included a rejected registration: %v", got)
 	}
 }
