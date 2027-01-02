@@ -1,15 +1,17 @@
-// Package settle turns an accepted idea into a credited GitHub issue on the
+// Package settle turns an accepted idea into a credited issue on the
 // accepting repo. Dibs is just the matchmaker, so the DEFAULT flow (see
-// launch.go) never touches the GitHub API: it builds a prefilled
-// github.com/{org}/{repo}/issues/new URL the ideator opens and files with
-// their own GitHub account — native attribution — then validates the issue
-// URL they paste back to complete settlement.
+// launch.go) never touches the forge's API: it builds a prefilled
+// new-issue URL the ideator opens and files with their own account —
+// native attribution — then validates the issue URL they paste back to
+// complete settlement. The URL building and parsing, the repo-ID shape
+// rules and the issue read live in the forge layer (pkg/forge); today the
+// only forge is GitHub.
 //
 // The token-based path below (Client/HTTPClient/Settler) is a demoted
 // OPTIONAL LEGACY mode: only when DIBS_GITHUB_TOKEN is set does Dibs open
 // the issue server-side on accept, with an attribution line and the
-// `ideated` label. GitHub access is abstracted behind the Client interface
-// with a fake for tests.
+// `ideated` label. It stays GitHub-only. GitHub access is abstracted
+// behind the Client interface with a fake for tests.
 package settle
 
 import (
@@ -24,6 +26,8 @@ import (
 	"time"
 
 	"github.com/hivecommons/dibs/pkg/envutil"
+	"github.com/hivecommons/dibs/pkg/forge"
+	"github.com/hivecommons/dibs/pkg/ghrate"
 	"github.com/hivecommons/dibs/pkg/store"
 )
 
@@ -58,11 +62,26 @@ const githubRequestTimeout = 15 * time.Second
 // maxGitHubResponse bounds GitHub responses we parse.
 const maxGitHubResponse = 1 << 20
 
-// HTTPClient is the production Client (PAT auth against api.github.com).
+// HTTPClient is the production Client (PAT auth against api.github.com) and
+// the IssueLookup the verify step uses: its issue read goes through the
+// GitHub forge, so it also carries that client's per-host rate-limit
+// back-offs. Its label/issue writes are the legacy token path, which stays
+// GitHub-only.
 type HTTPClient struct {
 	Token   string
 	BaseURL string // defaults to https://api.github.com
 	Client  *http.Client
+
+	// limits backs this client's forge reads with per-host rate-limit
+	// back-offs (see forge.GitHub.Limits).
+	limits ghrate.Keyed
+}
+
+// gh returns the GitHub forge configured with this client's transport, so
+// forge reads carry the same token, API base and HTTP client as the legacy
+// write path.
+func (c *HTTPClient) gh() *forge.GitHub {
+	return &forge.GitHub{Token: c.Token, BaseURL: c.BaseURL, Client: c.Client, Limits: &c.limits}
 }
 
 // FromEnv returns an HTTPClient from DIBS_GITHUB_TOKEN (legacy

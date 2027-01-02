@@ -13,7 +13,6 @@ import (
 	"log/slog"
 	"math"
 	"net/http"
-	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +21,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/hivecommons/dibs/pkg/forge"
 	"github.com/hivecommons/dibs/pkg/fsutil"
 	"github.com/hivecommons/dibs/pkg/ghrate"
 	"gopkg.in/yaml.v3"
@@ -331,14 +331,14 @@ func ParseLandscape(raw []byte) ([]Project, error) {
 				if !maturities[maturity] {
 					continue
 				}
-				repoID, ok := repoIDFromURL(it.RepoURL)
+				repoID, ok := forge.ParseRepoURL(it.RepoURL)
 				if !ok {
 					continue
 				}
 				out = append(out, Project{
 					Name:        strings.TrimSpace(it.Name),
 					Description: strings.TrimSpace(it.Description),
-					RepoURL:     "https://github.com/" + repoID,
+					RepoURL:     forge.RepoURL(repoID),
 					RepoID:      repoID,
 					Category:    category,
 					Subcategory: subcategory,
@@ -349,19 +349,6 @@ func ParseLandscape(raw []byte) ([]Project, error) {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RepoID < out[j].RepoID })
 	return out, nil
-}
-
-func repoIDFromURL(raw string) (string, bool) {
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || !strings.EqualFold(u.Host, "github.com") {
-		return "", false
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) < 2 || parts[0] == "" || parts[1] == "" {
-		return "", false
-	}
-	repo := strings.TrimSuffix(parts[1], ".git")
-	return parts[0] + "/" + repo, true
 }
 
 // statusError is a non-OK GitHub response that is not a 404 or rate limit.
