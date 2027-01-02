@@ -255,13 +255,16 @@ func TestDecidePassRegistryFailure(t *testing.T) {
 }
 
 // faultRegistry wraps a RepoRegistry: AddPassedIdea always fails, Get fails
-// with getErr when set (nil keeps the real lookup), and ApplyOwnerUpdate
-// fails with applyErr when set (nil keeps the real mutation).
+// with getErr when set (nil keeps the real lookup), ApplyOwnerUpdate fails
+// with applyErr when set (nil keeps the real mutation), and
+// ModerateRegistration fails with moderateErr when set (nil keeps the real
+// decision).
 type faultRegistry struct {
 	RepoRegistry
-	getErr    error
-	applyErr  error
-	removeErr error
+	getErr      error
+	applyErr    error
+	removeErr   error
+	moderateErr error
 }
 
 func (r *faultRegistry) AddPassedIdea(repoID, actor, ideaID string) error { return errBoom }
@@ -285,6 +288,40 @@ func (r *faultRegistry) Get(repoID string) (*registry.RepoProfile, error) {
 		return nil, r.getErr
 	}
 	return r.RepoRegistry.Get(repoID)
+}
+
+func (r *faultRegistry) ModerateRegistration(repoID, to string) (*registry.RepoProfile, error) {
+	if r.moderateErr != nil {
+		return nil, r.moderateErr
+	}
+	return r.RepoRegistry.ModerateRegistration(repoID, to)
+}
+
+// TestAdminRegistrationModerateRegistryFailure pins the moderate route's
+// error arms once the decision write fails after the lookup succeeded: a
+// registration that vanished in between is a 404, any other registry
+// failure a 500 that does not leak the error text.
+func TestAdminRegistrationModerateRegistryFailure(t *testing.T) {
+	t.Setenv("DIBS_ADMINS", "root")
+	a, mux := newAPIFixture(t)
+	reg := a.Registry.(*registry.Registry)
+	if _, err := reg.RegisterSelf("outside/project", "bob"); err != nil {
+		t.Fatalf("RegisterSelf: %v", err)
+	}
+	for name, err := range map[string]error{
+		"registration gone": registry.ErrNotFound,
+		"registry failure":  errBoom,
+	} {
+		a.Registry = &faultRegistry{RepoRegistry: reg, moderateErr: err}
+		rec := do(t, mux, ident("root"), "POST", "/api/admin/registrations/outside/project/moderate", `{"to":"approved"}`)
+		want := http.StatusInternalServerError
+		if errors.Is(err, registry.ErrNotFound) {
+			want = http.StatusNotFound
+		}
+		if rec.Code != want {
+			t.Fatalf("%s: status=%d body=%s, want %d", name, rec.Code, rec.Body.String(), want)
+		}
+	}
 }
 
 // TestIdeaMatchesEngineFailures walks each engine failure in GET

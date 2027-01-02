@@ -180,6 +180,15 @@ func TestAdminRegistrationsGuards(t *testing.T) {
 			t.Fatalf("state=%s: status=%d body=%s", state, rec.Code, rec.Body.String())
 		}
 	}
+	// Moderating is admin-only too, and a body that is not JSON is a 400.
+	rec = do(t, mux, ident("bob"), "POST", "/api/admin/registrations/outside/project/moderate", `{"to":"approved"}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("non-admin moderate: status=%d body=%s", rec.Code, rec.Body.String())
+	}
+	rec = do(t, mux, ident("root"), "POST", "/api/admin/registrations/outside/project/moderate", `{`)
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("malformed moderate body: status=%d body=%s", rec.Code, rec.Body.String())
+	}
 	// Moderating a hub repo or an unknown repo is a 404, and a bad target
 	// state is a 400.
 	rec = do(t, mux, ident("root"), "POST", "/api/admin/registrations/kubestellar/dibs/moderate", `{"to":"approved"}`)
