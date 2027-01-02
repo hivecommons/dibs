@@ -243,6 +243,7 @@ func casefoldPrint(fset *token.FileSet, n ast.Node) (string, error) {
 var casefoldAllowlist = map[string]string{
 	"pkg/registry/registry.go:(*HTTPHubClient).enrichDescriptions:c.looked[repos[i].RepoID]#1": "description-enrichment memo is keyed by the hub profile spelling on both write and read; a respelled profile costs one extra lookup, never a wrong result",
 	"pkg/registry/registry.go:(*HTTPHubClient).enrichDescriptions:c.looked[repos[i].RepoID]#2": "description-enrichment memo write uses the same hub profile spelling as the read above",
+	"pkg/registry/registration.go:(*Registry).RegisterSelf:r.repos[repoID]#1":                  "self-registration resolves existing spellings through lookupLocked before this write, so it cannot shadow one; a new registration's spelling is the display spelling, and reads resolve case-insensitively",
 	"pkg/registry/registry.go:New:r.repos[rp.RepoID]#1":                                        "reload preserves stored display spelling; lookupLocked supplies case-insensitive resolution",
 	"pkg/registry/registry.go:(*Registry).Merge:r.repos[in.RepoID]#1":                          "hub upsert resolves existing spelling through lookupLocked before storing",
 	"pkg/registry/registry.go:(*Registry).LoadSeedFile:r.repos[in.RepoID]#1":                   "seed checks lookupLocked before inserting a new display spelling",
