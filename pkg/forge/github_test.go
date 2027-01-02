@@ -2,6 +2,8 @@ package forge
 
 import (
 	"context"
+	"encoding/base64"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -25,6 +27,9 @@ func TestGitHubValidateRepoID(t *testing.T) {
 	for _, id := range []string{
 		"", "norepo", "org/", "/repo", "org/repo/extra", "-org/repo",
 		"org/re po", "https://github.com/org/repo", "org//repo",
+		// "." and ".." are path segments, not repo names (D3): an API
+		// path must never be built from them.
+		"org/.", "org/..",
 		// Host-qualified github.com IDs are not GitHub's bare shape (D1).
 		"github.com/org/repo",
 	} {
@@ -230,5 +235,99 @@ func TestGitHubAPIBase(t *testing.T) {
 func TestGitHubRepoURL(t *testing.T) {
 	if got := (&GitHub{}).RepoURL("org/repo"); got != "https://github.com/org/repo" {
 		t.Fatalf("RepoURL = %q", got)
+	}
+}
+
+// TestGitHubReadRepoFile pins the D4 proof read: the contents-API path and
+// headers, base64 decoding (newlines inside the payload included), the
+// 404/410 mapping to ErrRepoFileNotFound, and the arms that must not be
+// mistaken for a missing proof.
+func TestGitHubReadRepoFile(t *testing.T) {
+	var gotAuth, gotPath, gotAccept string
+	oversized := strings.Repeat("a", maxRepoFileLen+1)
+	// filePayload is a contents-API entry: base64 content by default, so
+	// JSON encoding escapes the newlines GitHub wraps long payloads with.
+	filePayload := func(t *testing.T, content, encoding string) map[string]any {
+		t.Helper()
+		if encoding == "" {
+			encoding = "base64"
+			content = base64.StdEncoding.EncodeToString([]byte(content))
+		}
+		return map[string]any{"content": content, "encoding": encoding}
+	}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth, gotPath, gotAccept = r.Header.Get("Authorization"), r.URL.Path, r.Header.Get("Accept")
+		switch r.URL.Path {
+		case "/repos/org/repo/contents/.dibs.yml":
+			_ = json.NewEncoder(w).Encode(filePayload(t, "owner: bob\n", ""))
+		case "/repos/org/repo/contents/wrapped":
+			// GitHub wraps long base64 payloads across lines.
+			wrapped := strings.ReplaceAll(base64.StdEncoding.EncodeToString([]byte("owner: bob\n")), "A", "A\n")
+			_ = json.NewEncoder(w).Encode(map[string]any{"content": wrapped, "encoding": "base64"})
+		case "/repos/org/repo/contents/raw":
+			_ = json.NewEncoder(w).Encode(filePayload(t, "owner: bob\n", "none"))
+		case "/repos/org/repo/contents/bad":
+			_ = json.NewEncoder(w).Encode(filePayload(t, "!!not base64!!", "base64"))
+		case "/repos/org/repo/contents/huge":
+			_ = json.NewEncoder(w).Encode(filePayload(t, oversized, ""))
+		case "/repos/org/repo/contents/gone":
+			w.WriteHeader(http.StatusGone)
+		case "/repos/org/repo/contents/nope":
+			w.WriteHeader(http.StatusNotFound)
+		case "/repos/org/repo/contents/limited":
+			w.Header().Set("Retry-After", "60")
+			w.WriteHeader(http.StatusTooManyRequests)
+		default:
+			w.WriteHeader(http.StatusInternalServerError)
+		}
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+
+	c := &GitHub{BaseURL: srv.URL}
+	got, err := c.ReadRepoFile(ctx, "org/repo", ".dibs.yml")
+	if err != nil || string(got) != "owner: bob\n" {
+		t.Fatalf("read .dibs.yml = %q, %v", got, err)
+	}
+	if gotAuth != "" || gotPath != "/repos/org/repo/contents/.dibs.yml" || gotAccept != "application/vnd.github+json" {
+		t.Fatalf("anonymous read sent auth=%q path=%q accept=%q", gotAuth, gotPath, gotAccept)
+	}
+	if got, err := c.ReadRepoFile(ctx, "org/repo", "wrapped"); err != nil || string(got) != "owner: bob\n" {
+		t.Fatalf("wrapped base64 = %q, %v", got, err)
+	}
+	for _, tc := range []struct {
+		path string
+		want error
+	}{
+		{"nope", ErrRepoFileNotFound},
+		{"gone", ErrRepoFileNotFound},
+	} {
+		if _, err := c.ReadRepoFile(ctx, "org/repo", tc.path); !errors.Is(err, tc.want) {
+			t.Errorf("%s: err=%v, want %v", tc.path, err, tc.want)
+		}
+	}
+	for _, path := range []string{"limited", "boom"} {
+		if _, err := c.ReadRepoFile(ctx, "org/repo", path); err == nil || errors.Is(err, ErrRepoFileNotFound) {
+			t.Errorf("%s: err=%v, want a status error", path, err)
+		}
+	}
+	for _, path := range []string{"raw", "bad", "huge"} {
+		if _, err := c.ReadRepoFile(ctx, "org/repo", path); err == nil || errors.Is(err, ErrRepoFileNotFound) {
+			t.Errorf("%s: err=%v, want a decoding error", path, err)
+		}
+	}
+
+	withToken := &GitHub{BaseURL: srv.URL, Token: "tok"}
+	if _, err := withToken.ReadRepoFile(ctx, "org/repo", ".dibs.yml"); err != nil {
+		t.Fatalf("with token: %v", err)
+	}
+	if gotAuth != "Bearer tok" {
+		t.Fatalf("token read sent auth=%q", gotAuth)
+	}
+
+	closed := httptest.NewServer(http.NotFoundHandler())
+	closed.Close()
+	if _, err := (&GitHub{BaseURL: closed.URL}).ReadRepoFile(ctx, "org/repo", ".dibs.yml"); err == nil || errors.Is(err, ErrRepoFileNotFound) {
+		t.Errorf("unreachable: err=%v, want transport error", err)
 	}
 }

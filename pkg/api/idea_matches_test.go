@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"os"
@@ -149,5 +150,60 @@ func TestIdeaMatchesHidesRepoPassedIdeas(t *testing.T) {
 	}
 	if strings.Contains(rec.Body.String(), "secret-idea-id") {
 		t.Fatalf("matches leaked repo passedIdeas: %s", rec.Body)
+	}
+}
+
+// TestIdeaMatchesCNCFKeepsUnapprovedRegistrations pins the handler-side
+// twin of the engine's nonHiveCNCF gate: a repo whose self-registration is
+// not approved is not a venue, so it must stay in the CNCF companion
+// section. The persisted CNCF set is filtered when it is computed, so once
+// the registration is approved the handler's own Get+Listed filter is what
+// drops the repo — the same gate, one place later.
+func TestIdeaMatchesCNCFKeepsUnapprovedRegistrations(t *testing.T) {
+	a, mux := newAPIFixture(t)
+	a.Engine = &match.Engine{Store: a.Store.(*store.Store), Registry: a.Registry.(*registry.Registry), Catalog: seedCatalog(t, t.TempDir())}
+	reg := a.Registry.(*registry.Registry)
+	if _, err := reg.RegisterSelf("istio/istio", "bob"); err != nil {
+		t.Fatalf("RegisterSelf: %v", err)
+	}
+	getCNCF := func(t *testing.T, ideaID string) []store.CNCFMatch {
+		t.Helper()
+		rec := do(t, mux, ident("bob"), "GET", "/api/ideas/"+ideaID+"/matches", "")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("matches: status=%d body=%s", rec.Code, rec.Body.String())
+		}
+		return decodeBody[struct {
+			CNCF []store.CNCFMatch `json:"cncf"`
+		}](t, rec).CNCF
+	}
+	hasIstio := func(ms []store.CNCFMatch) bool {
+		for _, m := range ms {
+			if m.RepoID == "istio/istio" {
+				return true
+			}
+		}
+		return false
+	}
+	idea := mustCreate(t, a, "bob", "Kubernetes ideas exchange", store.VisibilityPrivate, store.StatusDraft)
+	// A pending registration must not hide the repo from the CNCF section.
+	if cncf := getCNCF(t, idea.ID); !hasIstio(cncf) {
+		t.Fatalf("cncf = %+v, want istio/istio kept despite the pending registration", cncf)
+	}
+	// Once approved the repo is a venue: the handler's filter drops it
+	// from the CNCF section (the persisted set still names it, so this is
+	// the handler's gate, not the engine's).
+	if _, _, err := reg.ModerateRegistration("istio/istio", registry.RegApproved); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if cncf := getCNCF(t, idea.ID); hasIstio(cncf) {
+		t.Fatalf("cncf = %+v, want istio/istio filtered once approved", cncf)
+	}
+	// A revoked registration is not a venue either: the repo comes back.
+	revoked := &regProof{errs: map[string]error{"istio/istio": registry.ErrProofMissing}}
+	if err := reg.RecheckSelfRegistrations(context.Background(), revoked); err != nil {
+		t.Fatalf("recheck: %v", err)
+	}
+	if cncf := getCNCF(t, idea.ID); !hasIstio(cncf) {
+		t.Fatalf("cncf = %+v, want istio/istio back after revocation", cncf)
 	}
 }

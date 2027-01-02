@@ -38,14 +38,17 @@ const (
 	OpRefine Op = "refine"
 	// OpEdit is one change to an idea's content, across all the author's ideas.
 	OpEdit Op = "edit"
+	// OpRegister is registering a repo as a matching venue (#928).
+	OpRegister Op = "register"
 )
 
 // opNouns completes "You have reached the limit for ...".
 var opNouns = map[Op]string{
-	OpCreate: "new ideas",
-	OpIntake: "uploads and recordings",
-	OpRefine: "AI refinements",
-	OpEdit:   "idea edits",
+	OpCreate:   "new ideas",
+	OpIntake:   "uploads and recordings",
+	OpRefine:   "AI refinements",
+	OpEdit:     "idea edits",
+	OpRegister: "repo registrations",
 }
 
 const (
@@ -64,10 +67,11 @@ type Budget struct {
 // DefaultBudgets are the starting defaults of the trust design.
 func DefaultBudgets() map[Op]Budget {
 	return map[Op]Budget{
-		OpCreate: {PerHour: 5, PerDay: 20},
-		OpIntake: {PerHour: 10, PerDay: 30},
-		OpRefine: {PerHour: 10, PerDay: 30},
-		OpEdit:   {PerHour: 20, PerDay: 60},
+		OpCreate:   {PerHour: 5, PerDay: 20},
+		OpIntake:   {PerHour: 10, PerDay: 30},
+		OpRefine:   {PerHour: 10, PerDay: 30},
+		OpEdit:     {PerHour: 20, PerDay: 60},
+		OpRegister: {PerHour: 3, PerDay: 10},
 	}
 }
 

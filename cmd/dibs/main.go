@@ -49,6 +49,10 @@ const (
 	// registrySyncInterval is how often the hub's repo list is re-pulled.
 	registrySyncInterval = 5 * time.Minute
 	hubSyncTimeout       = 30 * time.Second
+	// selfRecheckInterval is how often the .dibs.yml proof of every
+	// self-registered repo is re-read; selfRecheckTimeout bounds one pass.
+	selfRecheckInterval = 6 * time.Hour
+	selfRecheckTimeout  = 2 * time.Minute
 	// shutdownTimeout stays under the Kubernetes default 30s termination
 	// grace period.
 	shutdownTimeout = 20 * time.Second
@@ -310,6 +314,32 @@ func run(args []string, stdout, stderr io.Writer, serve func(*http.Server) error
 		slog.Warn("no moderation admins configured; new ideas stay pending", "unset_env", "DIBS_ADMINS")
 	}
 
+	// Background re-check of self-registered repos' .dibs.yml proofs (#928):
+	// a proof that is gone, or that names someone else, revokes the
+	// registration. Failures are logged, never fatal. The loop is tied to
+	// run's lifetime so it cannot outlive the server.
+	proofClient := &registry.HTTPProofClient{Token: ghToken}
+	go func() {
+		for {
+			ctx, cancel := context.WithTimeout(appCtx, selfRecheckTimeout)
+			err := reg.RecheckSelfRegistrations(ctx, proofClient)
+			if appCtx.Err() != nil {
+				cancel()
+				return
+			}
+			server.RecordJob(server.JobSelfRecheck, err)
+			if err != nil {
+				slog.Warn("self-registration recheck failed", "job", server.JobSelfRecheck, "err", err)
+			}
+			cancel()
+			select {
+			case <-appCtx.Done():
+				return
+			case <-time.After(selfRecheckInterval):
+			}
+		}
+	}()
+
 	handler := server.New(server.Config{
 		BasePath: basePath,
 		HubURL:   hubURL,
@@ -324,6 +354,7 @@ func run(args []string, stdout, stderr io.Writer, serve func(*http.Server) error
 			Issues:   issueLookup,
 			Notify:   notifications,
 			Limiter:  limiter,
+			Proof:    proofClient,
 		},
 		Version: gitHash,
 	})

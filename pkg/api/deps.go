@@ -44,10 +44,13 @@ type RepoRegistry interface {
 	Get(repoID string) (*registry.RepoProfile, error)
 	List(acceptingOnly bool) []registry.RepoProfile
 	ListByOwner(owner string) []registry.RepoProfile
+	ListSelf() []registry.RepoProfile
 	ApplyOwnerUpdate(repoID, actor string, upd registry.OwnerUpdate) (*registry.RepoProfile, error)
 	AddPassedIdea(repoID, actor, ideaID string) error
 	RemovePassedIdea(ideaID string) error
 	Merge(incoming []registry.RepoProfile) error
+	RegisterSelf(repoID, actor string) (*registry.RepoProfile, error)
+	ModerateRegistration(repoID, to string) (*registry.RepoProfile, string, error)
 }
 
 // RepoHistory is the per-repo activity-history surface pkg/api uses.
@@ -144,6 +147,9 @@ func NewFromDeps(d deps.Deps) *API {
 	}
 	if d.Limiter != nil {
 		a.Limiter = d.Limiter
+	}
+	if d.Proof != nil {
+		a.Proof = d.Proof
 	}
 	return a
 }
