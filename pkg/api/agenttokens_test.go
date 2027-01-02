@@ -148,7 +148,7 @@ func TestCreateAgentTokenStoreErrors(t *testing.T) {
 	a, mux := newAPIFixture(t)
 
 	a.AgentTokens = &stubAgentTokens{create: func(owner, name string) (agenttoken.Token, string, error) {
-		return agenttoken.Token{}, "", &agenttoken.ValidationError{"owner is required"}
+		return agenttoken.Token{}, "", &agenttoken.ValidationError{Msg: "owner is required"}
 	}}
 	rec := do(t, mux, ident("alice"), http.MethodPost, "/api/agent-tokens", `{"name":"x"}`)
 	if rec.Code != http.StatusBadRequest {

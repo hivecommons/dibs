@@ -221,7 +221,7 @@ func TestListByOwnerScopesAndOrders(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("ListByOwner(alice) = %+v, want 2 records", got)
 	}
-	if got[0].ID != newer.ID || got[0].RevokedAt == nil {
+	if got[0].ID != newer.ID || got[0].RevokedAt != nil {
 		t.Fatalf("active tokens must sort first: %+v", got)
 	}
 	if got[1].ID != older.ID || got[1].RevokedAt == nil {

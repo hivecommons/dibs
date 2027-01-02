@@ -213,7 +213,7 @@ func (s *Store) Create(owner, name string) (Token, string, error) {
 func countActiveLocked(byID map[string]*Token, owner string) int {
 	n := 0
 	for _, t := range byID {
-		if t.Owner == owner && t.RevokedAt == nil {
+		if strings.EqualFold(t.Owner, owner) && t.RevokedAt == nil {
 			n++
 		}
 	}
@@ -223,7 +223,7 @@ func countActiveLocked(byID map[string]*Token, owner string) int {
 func countOwnedLocked(byID map[string]*Token, owner string) int {
 	n := 0
 	for _, t := range byID {
-		if t.Owner == owner {
+		if strings.EqualFold(t.Owner, owner) {
 			n++
 		}
 	}
@@ -235,7 +235,7 @@ func countOwnedLocked(byID map[string]*Token, owner string) int {
 func pruneRevokedLocked(byID map[string]*Token, owner string, n int) []*Token {
 	var revoked []*Token
 	for _, t := range byID {
-		if t.Owner == owner && t.RevokedAt != nil {
+		if strings.EqualFold(t.Owner, owner) && t.RevokedAt != nil {
 			revoked = append(revoked, t)
 		}
 	}
@@ -255,7 +255,7 @@ func (s *Store) ListByOwner(owner string) []Token {
 	defer s.mu.RUnlock()
 	out := []Token{}
 	for _, t := range s.byID {
-		if t.Owner != owner {
+		if !strings.EqualFold(t.Owner, owner) {
 			continue
 		}
 		out = append(out, *t)
@@ -277,7 +277,7 @@ func (s *Store) Revoke(owner, id string) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t, ok := s.byID[id]
-	if !ok || t.Owner != owner {
+	if !ok || !strings.EqualFold(t.Owner, owner) {
 		return false, nil
 	}
 	if t.RevokedAt != nil {
@@ -310,7 +310,7 @@ func (s *Store) Verify(secret string) (string, error) {
 		return "", ErrUnverified
 	}
 	now := time.Now().UTC()
-	if now.Sub(t.LastUsed).GreaterThan(lastUsedInterval) {
+	if now.Sub(t.LastUsed) > lastUsedInterval {
 		last := t.LastUsed
 		t.LastUsed = now
 		if err := s.persistLocked(); err != nil {

@@ -116,7 +116,7 @@ func serveInstructions(w http.ResponseWriter, r *http.Request, basePath string) 
 	home := html.EscapeString(strings.TrimRight(basePath, "/") + "/")
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	fmt.Fprintf(w, instructionsHTML, endpoint, endpoint, home, endpoint, home+"api/agent-tokens")
+	fmt.Fprintf(w, instructionsHTML, endpoint, endpoint, home+"api/agent-tokens", home, endpoint)
 }
 
 const instructionsHTML = `<!DOCTYPE html>
