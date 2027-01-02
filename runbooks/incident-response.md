@@ -84,7 +84,9 @@ affect `/readyz`, so the service can look healthy while they fail.
    runs weekly and alerts after 8 days. `history_backfill` and `news_refresh`
    run once per repo per UTC day and only raise `DibsBackgroundJobStale`, after
    2 days with no repo succeeding; one failing repo never alerts, so check
-   step 3 when a single repo's activity chart or news card looks stale. A
+   step 3 when a single repo's activity chart or news card looks stale.
+   `self_recheck` re-reads the `.dibs.yml` proof of self-registered repos
+   every 6 hours and alerts after 1 day. A
    GitHub rate limit skips these jobs without counting an error, so a stale
    alert with no error increase in step 3 usually means a rate limit (or an
    empty registry), not a broken job.

@@ -16,12 +16,13 @@ const (
 	JobHistoryBackfill = "history_backfill"
 	JobNewsRefresh     = "news_refresh"
 	JobRegistrySync    = "registry_sync"
+	JobSelfRecheck     = "self_recheck"
 
 	jobOutcomeOK    = "ok"
 	jobOutcomeError = "error"
 )
 
-var jobNames = map[string]bool{JobCatalogRefresh: true, JobHistoryBackfill: true, JobNewsRefresh: true, JobRegistrySync: true}
+var jobNames = map[string]bool{JobCatalogRefresh: true, JobHistoryBackfill: true, JobNewsRefresh: true, JobRegistrySync: true, JobSelfRecheck: true}
 
 type jobKey struct{ Job, Outcome string }
 

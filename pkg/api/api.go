@@ -61,6 +61,9 @@ type API struct {
 	AgentTokens AgentTokenStore
 	// Limiter meters intake work per ideator (nil disables).
 	Limiter RateLimiter
+	// Proof reads the .dibs.yml ownership proof for repo registration
+	// (nil disables registration — tests only; main always wires it).
+	Proof registry.ProofClient
 
 	rematchMu   sync.Mutex
 	rematchJobs map[string]*adminRematchJob
@@ -99,6 +102,7 @@ func (a *API) Register(mux Router, basePath string) {
 	mux.HandleFunc("DELETE "+basePath+"/api/ideas/{id}", a.handleDeleteIdea)
 	mux.HandleFunc("GET "+basePath+"/api/repos", a.handleListRepos)
 	mux.HandleFunc("PUT "+basePath+"/api/repos/{org}/{repo}", a.handleUpdateRepo)
+	a.registerRegistrationRoutes(mux, basePath)
 	a.registerOfferRoutes(mux, basePath)
 	a.registerSettlement(mux, basePath)
 	a.registerAgentTokenRoutes(mux, basePath)

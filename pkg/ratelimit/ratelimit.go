@@ -44,6 +44,8 @@ const (
 	// shrinks the store, and a leaked token must stay revocable after the
 	// mint budget is spent.
 	OpAgentToken Op = "agent_token"
+	// OpRegister is registering a repo as a matching venue (#928).
+	OpRegister Op = "register"
 )
 
 // opNouns completes "You have reached the limit for ...".
@@ -53,6 +55,7 @@ var opNouns = map[Op]string{
 	OpRefine:     "AI refinements",
 	OpEdit:       "idea edits",
 	OpAgentToken: "agent token mints",
+	OpRegister:   "repo registrations",
 }
 
 const (
@@ -78,6 +81,7 @@ func DefaultBudgets() map[Op]Budget {
 		// Minting is a one-time setup action; the cap of 10 active tokens
 		// per owner already bounds the useful work.
 		OpAgentToken: {PerHour: 10, PerDay: 30},
+		OpRegister:   {PerHour: 3, PerDay: 10},
 	}
 }
 

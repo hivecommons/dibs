@@ -133,20 +133,22 @@ var moderationRaceCases = []moderationRaceCase{
 
 // moderationRaceExempt lists the non-GET routes with nothing to race.
 var moderationRaceExempt = map[string]string{
-	"POST /api/ideas":                       "creates an idea; there is no earlier copy to go stale",
-	"DELETE /api/ideas/{id}":                "authors may delete an idea in any moderation state",
-	"POST /api/admin/ideas/{id}/rematch":    "writes only the match cache, which the engine binds to UpdatedAt inside the store lock",
-	"POST /api/intake":                      "writes no idea",
-	"POST /api/intake/audio":                "writes no idea",
-	"PUT /api/intake/audio/{id}/chunks/{n}": "writes no idea",
-	"POST /api/intake/audio/{id}/finish":    "writes no idea",
-	"DELETE /api/intake/audio/{id}":         "writes no idea",
-	"PUT /api/repos/{org}/{repo}":           "writes no idea",
-	"POST /api/notifications/read":          "writes no idea",
-	"POST /api/refine":                      "writes no idea",
-	"POST /api/agent-tokens":                "writes no idea",
-	"DELETE /api/agent-tokens/{id}":         "writes no idea",
-	"DELETE /api/admin/agent-tokens/{id}":   "writes no idea",
+	"POST /api/ideas":                                     "creates an idea; there is no earlier copy to go stale",
+	"DELETE /api/ideas/{id}":                              "authors may delete an idea in any moderation state",
+	"POST /api/admin/ideas/{id}/rematch":                  "writes only the match cache, which the engine binds to UpdatedAt inside the store lock",
+	"POST /api/intake":                                    "writes no idea",
+	"POST /api/intake/audio":                              "writes no idea",
+	"PUT /api/intake/audio/{id}/chunks/{n}":               "writes no idea",
+	"POST /api/intake/audio/{id}/finish":                  "writes no idea",
+	"DELETE /api/intake/audio/{id}":                       "writes no idea",
+	"PUT /api/repos/{org}/{repo}":                         "writes no idea",
+	"POST /api/repos/{org}/{repo}/register":               "registers a repo; writes no idea",
+	"POST /api/admin/registrations/{org}/{repo}/moderate": "writes no idea",
+	"POST /api/notifications/read":                        "writes no idea",
+	"POST /api/refine":                                    "writes no idea",
+	"POST /api/agent-tokens":                              "writes no idea",
+	"DELETE /api/agent-tokens/{id}":                       "writes no idea",
+	"DELETE /api/admin/agent-tokens/{id}":                 "writes no idea",
 }
 
 // TestModerationRaceGateCoversEveryWriteRoute fails when a non-GET route is

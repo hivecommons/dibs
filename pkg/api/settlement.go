@@ -28,6 +28,10 @@ func (a *API) registerSettlement(mux Router, basePath string) {
 	mux.HandleFunc("POST "+basePath+"/api/ideas/{id}/confirm-issue", a.handleConfirmIssue)
 }
 
+// errIdeaNotAccepted is launch's answer while an idea is still waiting on
+// the venue owner's accept — one message, so the three arms cannot drift.
+const errIdeaNotAccepted = "idea must be accepted before launching the issue"
+
 type refineInput struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
@@ -64,7 +68,7 @@ func (a *API) handleRefine(w http.ResponseWriter, r *http.Request) {
 		var rp *registry.RepoProfile
 		if in.RepoID != "" {
 			p, err := a.Registry.Get(in.RepoID)
-			if err != nil {
+			if err != nil || !p.Listed() {
 				writeError(w, http.StatusNotFound, "repo not found")
 				return
 			}
@@ -103,23 +107,34 @@ func (a *API) handleLaunch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if idea.TargetRepo == "" {
+		// An offer to a registered venue only sets the target once the
+		// owner accepts, so an offered idea without one is waiting on that.
+		if idea.Status == store.StatusOffered {
+			writeError(w, http.StatusBadRequest, errIdeaNotAccepted)
+			return
+		}
 		writeError(w, http.StatusBadRequest, "idea has no target repo")
 		return
 	}
-	// hiveManaged decides the footer AND the status gate: hive repos must
-	// accept first; external targets have no owner on our side, so an
-	// offered idea launches directly (see offerExternal).
-	_, regErr := a.Registry.Get(idea.TargetRepo)
-	hiveManaged := regErr == nil
+	// A registered venue — hive-synced, seeded, or an approved
+	// self-registration — has an owner on our side who must accept first;
+	// a bare external target launches straight from offered (see
+	// offerExternal). A self-registration that lost its listing degrades
+	// to the external path.
+	rp, regErr := a.Registry.Get(idea.TargetRepo)
+	registered := regErr == nil && rp.Listed()
+	// The footer stays the external one for a self-registered repo: no
+	// hive will pick the issue up (#928).
+	hiveManaged := registered && rp.Source != registry.SourceSelf
 	switch idea.Status {
 	case store.StatusAccepted, store.StatusIssueLaunched:
 	case store.StatusOffered:
-		if hiveManaged {
-			writeError(w, http.StatusBadRequest, "idea must be accepted before launching the issue")
+		if registered {
+			writeError(w, http.StatusBadRequest, errIdeaNotAccepted)
 			return
 		}
 	default:
-		writeError(w, http.StatusBadRequest, "idea must be accepted before launching the issue")
+		writeError(w, http.StatusBadRequest, errIdeaNotAccepted)
 		return
 	}
 	title := in.Title

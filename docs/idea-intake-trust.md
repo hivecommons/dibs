@@ -89,6 +89,7 @@ Implemented in `pkg/ratelimit`. Starting defaults, each overridable by the
 | Refinement (`POST /api/refine`) | 10 attempts / hour and 30 / 24 hours |
 | Author content edits / resubmissions, across ideas (`PUT /api/ideas/{id}` that changes title or body) | 20 attempts / hour and 60 / 24 hours |
 | Agent-token minting (`POST /api/agent-tokens`) | 10 attempts / hour and 30 / 24 hours |
+| Repo self-registration (`POST /api/repos/{org}/{repo}/register`) | 3 attempts / hour and 10 / 24 hours |
 
 A chunked recording is charged when it starts; its chunks and finish are free.
 If the chunked upload breaks and the browser falls back to one request, that

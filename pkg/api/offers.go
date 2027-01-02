@@ -6,6 +6,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net/http"
 	"sort"
@@ -129,8 +130,12 @@ func (a *API) handleIdeaMatches(w http.ResponseWriter, r *http.Request) {
 		if len(cncfViews) >= maxIdeaCNCFMatches {
 			break
 		}
-		if _, err := a.Registry.Get(m.RepoID); err == nil {
-			continue // already hive-managed; keep CNCF section non-hive only
+		// Only a listed repo is a hive venue: a self-registration that is
+		// pending, rejected or revoked must not silently hide the repo
+		// from the non-hive CNCF suggestions (#928) — the same gate the
+		// engine's nonHiveCNCF applies.
+		if rp, err := a.Registry.Get(m.RepoID); err == nil && rp.Listed() {
+			continue // already a listed venue; keep the CNCF section non-hive only
 		}
 		cncfViews = append(cncfViews, m)
 	}
@@ -177,13 +182,29 @@ func (a *API) handleOffer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rp, err := a.Registry.Get(in.RepoID)
-	if err != nil {
-		// Not a hive-managed repo: the ideator may still target ANY
-		// open-source GitHub repo — the external path.
-		a.offerExternal(w, r, idea, in.RepoID)
+	if err != nil || rp.SelfEnded() {
+		// Not a hive-managed venue: either the repo is unknown to the
+		// registry, or its self-registration was rejected or revoked —
+		// ended, with no removal path for the profile. The ideator may
+		// still target ANY open-source GitHub repo: the external path,
+		// the same degrade-to-external semantics handleLaunch gives a
+		// registration that lost its listing, so an ended registration
+		// cannot block the offer flow that worked for the repo before
+		// it registered. The registered spelling keys the offer, the
+		// way the registered path keys it.
+		target := in.RepoID
+		if err == nil {
+			target = rp.RepoID
+		}
+		a.offerExternal(w, r, idea, target)
 		return
 	}
-	if !rp.AcceptingIdeas {
+	// A pending self-registration is not a venue yet (#928): the offer is
+	// refused with the same not-accepting answer a not-accepting hive repo
+	// gives. The refusal is a weak existence oracle — a repo unknown to
+	// the registry would take the external path below — but it names no
+	// state and no registrant.
+	if !rp.AcceptingIdeas || !rp.Listed() {
 		writeError(w, http.StatusBadRequest, "repo is not accepting ideas")
 		return
 	}
@@ -297,8 +318,30 @@ func (a *API) handleIdeatorPass(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, updated)
 }
 
+// listedRepo loads the repo from the path and enforces that it is listed —
+// the public repo surfaces' counterpart of ownedRepo. A repo whose
+// self-registration is not admin-approved is not a listed repo (#928), and
+// answers the same 404 as an unknown one, so the registration's existence
+// leaks nowhere. A lookup failure other than not-found is a 500.
+func (a *API) listedRepo(w http.ResponseWriter, r *http.Request) *registry.RepoProfile {
+	repoID := r.PathValue("org") + "/" + r.PathValue("repo")
+	rp, err := a.Registry.Get(repoID)
+	if err != nil || !rp.Listed() {
+		if err != nil && !errors.Is(err, registry.ErrNotFound) {
+			internalError(w, r, err)
+			return nil
+		}
+		writeError(w, http.StatusNotFound, "repo not found")
+		return nil
+	}
+	return rp
+}
+
 // ownedRepo loads the repo from the path and enforces that the caller owns
-// it.
+// it. A self-registration that is not admin-approved is not a venue yet
+// (#928): its owner can still edit the profile, but the feed and decide
+// routes wait for approval — a revoked registration must not keep
+// accepting ideas either.
 func (a *API) ownedRepo(w http.ResponseWriter, r *http.Request) *registry.RepoProfile {
 	repoID := r.PathValue("org") + "/" + r.PathValue("repo")
 	rp, err := a.Registry.Get(repoID)
@@ -308,6 +351,10 @@ func (a *API) ownedRepo(w http.ResponseWriter, r *http.Request) *registry.RepoPr
 	}
 	if !strings.EqualFold(rp.Owner, identity(r).Username) {
 		writeError(w, http.StatusForbidden, "only the repo owner can do this")
+		return nil
+	}
+	if !rp.Listed() {
+		writeError(w, http.StatusForbidden, "this repo's registration is not approved")
 		return nil
 	}
 	return rp

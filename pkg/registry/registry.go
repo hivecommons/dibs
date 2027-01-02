@@ -1,7 +1,9 @@
 // Package registry maintains profiles of hive-managed repositories and their
 // "accepting ideas" opt-in. Profiles are synced from the hub (via a HubClient
 // interface with a fake for tests; contract below) and/or seeded from a static JSON file
-// (REPOS_SEED_FILE) for dev/demo. Locally assigned ticker symbols and
+// (REPOS_SEED_FILE) for dev/demo. Repos no hive manages can join as
+// self-sourced profiles through owner-verified registration
+// (registration.go, #928). Locally assigned ticker symbols and
 // owner-editable fields (acceptingIdeas, topics, appetite) persist locally
 // in DATA_DIR and survive syncs.
 //
@@ -72,6 +74,15 @@ type RepoProfile struct {
 	// resurface in this repo's candidate feed. Local-only, like the other
 	// owner fields.
 	PassedIdeas []string `json:"passedIdeas,omitempty"`
+	// Source is where the profile came from: "hub" (synced from the hub),
+	// "seed" (REPOS_SEED_FILE) or "self" (owner-verified registration,
+	// #928). Empty is treated as hub: profiles written before the field
+	// existed are hub-synced ones.
+	Source string `json:"source,omitempty"`
+	// RegState is the self-registration's review state — pending until an
+	// admin approves it, revoked when its .dibs.yml proof fails a re-check
+	// (see registration.go). Only meaningful when Source is "self".
+	RegState string `json:"regState,omitempty"`
 }
 
 // HasPassed reports whether the repo owner swiped ideaID away.
@@ -308,12 +319,19 @@ func (r *Registry) persistLocked() error {
 
 // Merge upserts hub/seed-sourced profiles, PRESERVING locally-edited
 // owner fields (acceptingIdeas, topics, appetite) on repos we already know.
+// Self-sourced profiles are never dropped by a merge the hub list does not
+// name; when the hub does start reporting such a repo, the hub profile
+// wins — the local owner fields are kept the way they are for every known
+// repo, and Owner and HiveID come from the hub, so a hub takeover replaces
+// the registrant (#928, D4).
 func (r *Registry) Merge(incoming []RepoProfile) error {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	for i := range incoming {
 		in := incoming[i]
 		in.Symbol = "" // symbols are assigned locally, never accepted from hub input
+		in.Source = SourceHub
+		in.RegState = "" // registration state is a self-profile concern only
 		in.ContributeURL = sanitizeContributeURL(in.ContributeURL)
 		if in.Topics == nil {
 			in.Topics = []string{}
@@ -395,6 +413,8 @@ func (r *Registry) LoadSeedFile(path string) error {
 	for i := range repos {
 		in := repos[i]
 		in.Symbol = "" // seed files cannot reserve or override ticker symbols
+		in.Source = SourceSeed
+		in.RegState = "" // registration state is a self-profile concern only
 		in.ContributeURL = sanitizeContributeURL(in.ContributeURL)
 		if in.Topics == nil {
 			in.Topics = []string{}
@@ -437,16 +457,21 @@ func (r *Registry) Get(repoID string) (*RepoProfile, error) {
 	return &cp, nil
 }
 
-// List returns all profiles; if acceptingOnly, just those opted in. Each
-// profile is its Public view: listings reach non-owners, so owner-only fields
-// are dropped here rather than at every call site. Owner reads go through
-// ListByOwner or Get.
+// List returns all listed profiles; if acceptingOnly, just those opted in.
+// Each profile is its Public view: listings reach non-owners, so owner-only
+// fields are dropped here rather than at every call site. Owner reads go
+// through ListByOwner or Get. A self-registration that is not admin-approved
+// never appears here, so it also never reaches matching, list_repos or the
+// public repo surfaces (#928).
 func (r *Registry) List(acceptingOnly bool) []RepoProfile {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	out := make([]RepoProfile, 0, len(r.repos))
 	for _, rp := range r.repos {
 		if acceptingOnly && !rp.AcceptingIdeas {
+			continue
+		}
+		if !rp.Listed() {
 			continue
 		}
 		out = append(out, rp.Public())
@@ -470,9 +495,13 @@ func (r *Registry) ListByOwner(owner string) []RepoProfile {
 }
 
 // OwnedBy returns the ownership check the store visibility rules take: whether
-// a registered repo's owner is username, compared case-insensitively. An empty
-// username (anonymous) owns nothing. reg is an interface so entry layers can
-// pass their own registry seam.
+// a registered repo's owner is username, compared case-insensitively, and the
+// repo is listed — a self-registration that is pending, admin-rejected or
+// revoked by a failed proof re-check grants no ownership access, the same
+// line the feed and decide routes draw (#928): a registration a re-check
+// revoked must not keep reading the private ideas offered to the repo while
+// it was a venue. An empty username (anonymous) owns nothing. reg is an
+// interface so entry layers can pass their own registry seam.
 func OwnedBy(reg interface {
 	Get(repoID string) (*RepoProfile, error)
 }, username string) func(repoID string) bool {
@@ -481,7 +510,7 @@ func OwnedBy(reg interface {
 			return false
 		}
 		rp, err := reg.Get(repoID)
-		return err == nil && strings.EqualFold(rp.Owner, username)
+		return err == nil && strings.EqualFold(rp.Owner, username) && rp.Listed()
 	}
 }
 

@@ -267,11 +267,16 @@ func TestLLMFromEnv(t *testing.T) {
 }
 
 // TestNonHiveCNCFFiltersRegistryRepos: CNCF suggestions that are already
-// hive-managed repos are dropped; a nil registry keeps everything.
+// listed registry repos are dropped; a self-registration that is not
+// approved must not hide the repo from the non-hive suggestions, and a nil
+// registry keeps everything.
 func TestNonHiveCNCFFiltersRegistryRepos(t *testing.T) {
 	_, reg := newFixtures(t)
 	if err := reg.Merge([]registry.RepoProfile{{RepoID: "istio/istio", Owner: "bob"}}); err != nil {
 		t.Fatalf("Merge: %v", err)
+	}
+	if _, err := reg.RegisterSelf("vitessio/vitess", "bob"); err != nil {
+		t.Fatalf("RegisterSelf: %v", err)
 	}
 	in := []CNCFMatch{
 		{Name: "Istio", RepoID: "istio/istio"},
@@ -280,7 +285,14 @@ func TestNonHiveCNCFFiltersRegistryRepos(t *testing.T) {
 	e := &Engine{Registry: reg}
 	out := e.nonHiveCNCF(in)
 	if len(out) != 1 || out[0].RepoID != "vitessio/vitess" {
-		t.Fatalf("hive-managed repo must be filtered: %+v", out)
+		t.Fatalf("hive-managed repo must be filtered, the pending registration kept: %+v", out)
+	}
+	// An approved registration is a venue and is filtered like a hive repo.
+	if _, _, err := reg.ModerateRegistration("vitessio/vitess", registry.RegApproved); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if out = e.nonHiveCNCF(in); len(out) != 0 {
+		t.Fatalf("approved registration must be filtered: %+v", out)
 	}
 	e = &Engine{}
 	if out = e.nonHiveCNCF(in); len(out) != 2 {

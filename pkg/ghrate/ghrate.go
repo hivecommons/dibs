@@ -1,5 +1,7 @@
 // Package ghrate remembers GitHub rate-limit resets so pollers stop
 // requesting until the limit lifts (#487, mirroring registry's #480).
+// Limiter tracks one host; Keyed holds one Limiter per forge host, so a
+// limit on one forge never pauses reads on another (#927).
 package ghrate
 
 import (

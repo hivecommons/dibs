@@ -495,7 +495,10 @@ func (e *Engine) nonHiveCNCF(matches []CNCFMatch) []CNCFMatch {
 	out := make([]CNCFMatch, 0, len(matches))
 	for _, m := range matches {
 		if e.Registry != nil {
-			if _, err := e.Registry.Get(m.RepoID); err == nil {
+			// Only a listed repo is a hive venue: a self-registration
+			// that is pending, rejected or revoked must not silently
+			// hide the repo from the non-hive CNCF suggestions (#928).
+			if rp, err := e.Registry.Get(m.RepoID); err == nil && rp.Listed() {
 				continue
 			}
 		}

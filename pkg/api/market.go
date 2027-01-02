@@ -184,12 +184,16 @@ func (a *API) HandleTicker(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ticker": entries, "repos": repos})
 }
 
+// hiveManagedRepo reports whether repoID is a listed venue — a registered
+// repo an accepted or settled idea may name in public market surfaces.
+// That is every listed profile, including approved self-registrations
+// (#928); an unapproved one stays out, like every other public listing.
 func (a *API) hiveManagedRepo(repoID string) bool {
 	if a == nil || a.Registry == nil || repoID == "" {
 		return false
 	}
-	_, err := a.Registry.Get(repoID)
-	return err == nil
+	rp, err := a.Registry.Get(repoID)
+	return err == nil && rp.Listed()
 }
 
 // MarketStats are the exchange-wide aggregate numbers under the hero.

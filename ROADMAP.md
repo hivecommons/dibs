@@ -42,11 +42,12 @@ the project is headed next.
 2. **Forge and repo coverage:** support issue hosts other than GitHub and grow
    the repository registry beyond hive-managed projects. The
    [forge and repo coverage design](docs/forge-and-repo-coverage.md)
-   ([#925](https://github.com/hivecommons/dibs/issues/925)) defines the scope.
-   It splits the work into a per-host forge abstraction for settlement
+   ([#925](https://github.com/hivecommons/dibs/issues/925)) defined the scope,
+   and both halves shipped: the per-host forge abstraction for settlement
    ([#927](https://github.com/hivecommons/dibs/issues/927)) and owner-verified
    registration of non-hive repos as matching venues
-   ([#928](https://github.com/hivecommons/dibs/issues/928)). A second forge is
+   ([#928](https://github.com/hivecommons/dibs/issues/928); see
+   [Repo self-registration](docs/repo-registration.md)). A second forge is
    added only when a real receiving project asks for it.
 
 ## Deferred / non-goals

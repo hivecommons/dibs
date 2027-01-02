@@ -1,10 +1,13 @@
 # Forge and repo coverage
 
-Status: DESIGN. This note is the definition that the
-[ROADMAP](../ROADMAP.md) near-term item "Forge and repo coverage" asks for. It
-was tracked in [issue #925](https://github.com/hivecommons/dibs/issues/925).
-The implementation is split into the tracked issues listed under
-[Work items](#work-items).
+Status: IMPLEMENTED. The forge layer (decisions D1–D3 below) shipped in
+[#931](https://github.com/hivecommons/dibs/pull/931), and owner-verified
+registration of non-hive repos as matching venues (D4) in
+[#928](https://github.com/hivecommons/dibs/issues/928); the design was
+tracked in [issue #925](https://github.com/hivecommons/dibs/issues/925).
+The "Where Dibs stands today" table describes Dibs as this note found it,
+before those changes landed; the decisions, the D3 allow-list rules and the
+D5 non-goals stay normative for the forges and registrations added next.
 
 The item has two halves that can ship separately:
 
@@ -144,21 +147,20 @@ A curated path remains available. An operator can still add venues with
 
 Each item is tracked separately and can merge on its own:
 
-1. [#927](https://github.com/hivecommons/dibs/issues/927) adds the forge
-   abstraction for settlement (D1, D2). It introduces the `Forge` interface
-   and a GitHub implementation, and moves `pkg/settle`, the catalog's repo URL
-   and `ghrate` behind it. GitHub users see no change. Tests must keep the
-   existing GitHub URL, verify and uniqueness cases. Its acceptance criteria
-   include the D3 host checks: forge resolution rejects every host-bearing
-   input — repo ID or pasted URL — whose host is not a known forge or, for a
-   self-hosted instance, on the operator allow-list, and multi-segment repo
-   IDs pass per-segment validation before any API path is built from them.
-2. [#928](https://github.com/hivecommons/dibs/issues/928) adds owner-verified
-   registration of non-hive repos as matching venues (D4). It needs the
-   `Source` field, the `.dibs.yml` proof, admin approval, and persistence
-   across hub syncs. It depends on #927 only for the proof-file read, and the
-   first version can be GitHub-only. Every proof-file read — the initial one
-   before admin approval and each re-check — goes through the same
-   forge-resolution host check, which is part of its acceptance criteria.
+1. [#927](https://github.com/hivecommons/dibs/issues/927) added the forge
+   abstraction for settlement (D1, D2) — the `Forge` interface and a GitHub
+   implementation, with `pkg/settle`, the catalog's repo URL and `ghrate`
+   behind it. It shipped in
+   [#931](https://github.com/hivecommons/dibs/pull/931). Its acceptance
+   criteria included the D3 host checks: forge resolution rejects every
+   host-bearing input — repo ID or pasted URL — whose host is not a known
+   forge or, for a self-hosted instance, on the operator allow-list, and
+   multi-segment repo IDs pass per-segment validation before any API path is
+   built from them.
+2. [#928](https://github.com/hivecommons/dibs/issues/928) added owner-verified
+   registration of non-hive repos as matching venues (D4): the `Source`
+   field, the `.dibs.yml` proof, admin approval, and persistence across hub
+   syncs. Every proof-file read — the initial one before admin approval and
+   each re-check — goes through the same forge-resolution host check.
 3. The first non-GitHub forge (D3) has no issue yet. It is filed when a real
    receiving project asks for it, and it names the forge and the project.
