@@ -253,7 +253,7 @@ Use `Authorization: Bearer <token>`. Which token depends on the client:
   The response carries the secret exactly once (the `token` field, a `dibs_…`
   value) — store it like a password; Dibs keeps only a hash. List your tokens
   with `GET /api/agent-tokens` and revoke one with
-  `DELETE /api/agent-tokens/{id}` (at most 10 stay active per account; the
+  `DELETE /api/agent-tokens/{id}` (an admin can revoke any user's token, see the incident runbook; at most 10 stay active per account; the
   listing shows when each was last used). An agent token only works on the
   MCP endpoint — and the ingest pollers through it — so a leaked one cannot
   drive the web API, accept offers, or mint more tokens.
@@ -295,7 +295,7 @@ credential, so it stops working when the hub session ends). To recover:
 
 ```sh
 claude mcp add --transport http dibs https://dibs.hivecommons.dev/mcp \
-  --header "Authorization: Bearer <your-token-or-hive_hub_user-cookie-value>"
+  --header "Authorization: Bearer <your-dibs-agent-token>"
 ```
 
 ### Claude Desktop and ChatGPT connectors
@@ -317,7 +317,7 @@ where custom MCP connectors are enabled), using the same URL and header.
 
 ```sh
 copilot mcp add --transport http \
-  --header "Authorization: Bearer <your-token-or-hive_hub_user-cookie-value>" \
+  --header "Authorization: Bearer <your-dibs-agent-token>" \
   dibs https://dibs.hivecommons.dev/mcp
 ```
 
@@ -348,7 +348,7 @@ Cursor supports `${env:NAME}` interpolation in headers, so you can set `DIBS_TOK
 
 ```sh
 gemini mcp add --scope user --transport http \
-  --header "Authorization: Bearer <your-token-or-hive_hub_user-cookie-value>" \
+  --header "Authorization: Bearer <your-dibs-agent-token>" \
   dibs https://dibs.hivecommons.dev/mcp
 ```
 
@@ -368,7 +368,7 @@ url = "https://dibs.hivecommons.dev/mcp"
 bearer_token_env_var = "DIBS_TOKEN"
 ```
 
-Then `export DIBS_TOKEN=<your-token-or-hive_hub_user-cookie-value>` before
+Then `export DIBS_TOKEN=<your-dibs-agent-token>` before
 starting Codex. For details, see the [Codex MCP documentation](https://developers.openai.com/codex/mcp).
 
 ### Generic MCP JSON
@@ -380,7 +380,7 @@ starting Codex. For details, see the [Codex MCP documentation](https://developer
       "type": "http",
       "url": "https://dibs.hivecommons.dev/mcp",
       "headers": {
-        "Authorization": "Bearer <your-token-or-hive_hub_user-cookie-value>"
+        "Authorization": "Bearer <your-dibs-agent-token>"
       }
     }
   }

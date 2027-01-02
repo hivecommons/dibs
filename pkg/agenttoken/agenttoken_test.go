@@ -445,3 +445,23 @@ func TestPersistLockedErrors(t *testing.T) {
 		}
 	})
 }
+
+func TestRevokeAnyIgnoresOwner(t *testing.T) {
+	s := newTestStore(t)
+	rec, secret, err := s.Create("alice", "mine")
+	if err != nil {
+		t.Fatalf("Create: %v", err)
+	}
+	if ok, err := s.RevokeAny("no-such-id"); ok || err != nil {
+		t.Fatalf("RevokeAny unknown: ok=%v err=%v", ok, err)
+	}
+	if ok, err := s.RevokeAny(rec.ID); !ok || err != nil {
+		t.Fatalf("RevokeAny: ok=%v err=%v", ok, err)
+	}
+	if _, err := s.Verify(secret); !errors.Is(err, ErrUnverified) {
+		t.Fatalf("Verify after RevokeAny err = %v, want ErrUnverified", err)
+	}
+	if ok, err := s.RevokeAny(rec.ID); !ok || err != nil {
+		t.Fatalf("RevokeAny again: ok=%v err=%v", ok, err)
+	}
+}

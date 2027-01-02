@@ -108,6 +108,7 @@ type AgentTokenStore interface {
 	Create(owner, name string) (agenttoken.Token, string, error)
 	ListByOwner(owner string) []agenttoken.Token
 	Revoke(owner, id string) (bool, error)
+	RevokeAny(id string) (bool, error)
 }
 
 // NewFromConfig builds an API from the concrete, possibly-nil dependency

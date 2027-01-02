@@ -274,10 +274,22 @@ func (s *Store) ListByOwner(owner string) []Token {
 // was found (and owned); revoking an already-revoked token is a no-op that
 // still reports true, so a repeated DELETE is idempotent.
 func (s *Store) Revoke(owner, id string) (bool, error) {
+	return s.revoke(id, func(t *Token) bool { return strings.EqualFold(t.Owner, owner) })
+}
+
+// RevokeAny revokes a token whoever owns it, for an admin cutting off a
+// leaked token or a person who lost hub access (agent tokens are verified
+// without the hub, so they outlive hub membership). Same found/idempotent
+// contract as Revoke.
+func (s *Store) RevokeAny(id string) (bool, error) {
+	return s.revoke(id, func(*Token) bool { return true })
+}
+
+func (s *Store) revoke(id string, allowed func(*Token) bool) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	t, ok := s.byID[id]
-	if !ok || !strings.EqualFold(t.Owner, owner) {
+	if !ok || !allowed(t) {
 		return false, nil
 	}
 	if t.RevokedAt != nil {

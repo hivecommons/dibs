@@ -25,6 +25,8 @@ func (a *API) registerAgentTokenRoutes(mux Router, basePath string) {
 	mux.HandleFunc("GET "+basePath+"/api/agent-tokens", a.handleListAgentTokens)
 	mux.HandleFunc("POST "+basePath+"/api/agent-tokens", a.limited(ratelimit.OpAgentToken, a.handleCreateAgentToken))
 	mux.HandleFunc("DELETE "+basePath+"/api/agent-tokens/{id}", a.handleRevokeAgentToken)
+	mux.HandleFunc("GET "+basePath+"/api/admin/agent-tokens", a.handleAdminListAgentTokens)
+	mux.HandleFunc("DELETE "+basePath+"/api/admin/agent-tokens/{id}", a.handleAdminRevokeAgentToken)
 }
 
 // agentTokenView is one listed token. The plaintext secret is never here:
@@ -102,6 +104,47 @@ func (a *API) handleRevokeAgentToken(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ok, err := a.AgentTokens.Revoke(identity(r).Username, r.PathValue("id"))
+	if err != nil {
+		internalError(w, r, err)
+		return
+	}
+	if !ok {
+		writeError(w, http.StatusNotFound, "agent token not found")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"revoked": true})
+}
+
+// handleAdminListAgentTokens lists one user's tokens (?owner=<login>) so an
+// admin can find the ID of a leaked token. Admin only; never returns secrets.
+func (a *API) handleAdminListAgentTokens(w http.ResponseWriter, r *http.Request) {
+	if !a.requireAdmin(w, r) {
+		return
+	}
+	owner := r.URL.Query().Get("owner")
+	if owner == "" {
+		writeError(w, http.StatusBadRequest, "owner is required")
+		return
+	}
+	views := []agentTokenView{}
+	if a.AgentTokens != nil {
+		for _, t := range a.AgentTokens.ListByOwner(owner) {
+			views = append(views, viewAgentToken(t))
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"tokens": views})
+}
+
+// handleAdminRevokeAgentToken revokes any user's token by ID. Admin only.
+func (a *API) handleAdminRevokeAgentToken(w http.ResponseWriter, r *http.Request) {
+	if !a.requireAdmin(w, r) {
+		return
+	}
+	if a.AgentTokens == nil {
+		writeError(w, http.StatusServiceUnavailable, "agent tokens unavailable")
+		return
+	}
+	ok, err := a.AgentTokens.RevokeAny(r.PathValue("id"))
 	if err != nil {
 		internalError(w, r, err)
 		return

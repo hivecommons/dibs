@@ -465,3 +465,31 @@ that is not JSON (a proxy page; also answered 500).
 4. Users can still submit ideas as text or documents while voice intake is
    down; there is no stopgap that restores transcription without the STT
    credential or network being fixed.
+
+## 15. Leaked agent token, or a user who lost hub access
+
+Agent tokens (`dibs_…`) never expire and are verified by Dibs itself, without
+the hub, so removing someone from the hub does not cut off their tokens.
+Revoke them here. The admin routes need an admin login (`DIBS_ADMINS`) and a
+hub-accepted bearer token or session cookie; agent tokens are rejected on them.
+
+1. List the user's tokens (no secrets are returned) and note the `id` of the
+   leaked one, or of every one for an offboarded user:
+
+   ```sh
+   curl -fsS -H "Authorization: Bearer $(gh auth token)" \
+     '<base>/api/admin/agent-tokens?owner=<login>'
+   ```
+
+2. Revoke each one (idempotent; takes effect on the next request):
+
+   ```sh
+   curl -fsS -X DELETE -H "Authorization: Bearer $(gh auth token)" \
+     '<base>/api/admin/agent-tokens/<id>'
+   ```
+
+3. Confirm: the listing shows `revokedAt`, and the client now fails with
+   `auth: not authenticated`. Review the user's recent ideas in the moderation
+   queue (section 10) for anything submitted with the leaked token; `lastUsed`
+   in the listing shows when it was last seen.
+4. Owners can revoke their own tokens with `DELETE /api/agent-tokens/{id}`.

@@ -13,9 +13,10 @@ import (
 
 // stubAgentTokens stubs the AgentTokenStore seam for error-arm tests.
 type stubAgentTokens struct {
-	create func(owner, name string) (agenttoken.Token, string, error)
-	list   func(owner string) []agenttoken.Token
-	revoke func(owner, id string) (bool, error)
+	create    func(owner, name string) (agenttoken.Token, string, error)
+	list      func(owner string) []agenttoken.Token
+	revoke    func(owner, id string) (bool, error)
+	revokeAny func(id string) (bool, error)
 }
 
 func (s *stubAgentTokens) Create(owner, name string) (agenttoken.Token, string, error) {
@@ -37,6 +38,13 @@ func (s *stubAgentTokens) Revoke(owner, id string) (bool, error) {
 		return false, errors.New("stub: revoke not wired")
 	}
 	return s.revoke(owner, id)
+}
+
+func (s *stubAgentTokens) RevokeAny(id string) (bool, error) {
+	if s.revokeAny == nil {
+		return false, errors.New("stub: revokeAny not wired")
+	}
+	return s.revokeAny(id)
 }
 
 func newAgentTokenFixture(t *testing.T) (*API, *http.ServeMux, *agenttoken.Store) {
@@ -319,5 +327,53 @@ func TestAgentTokenMintRateLimited(t *testing.T) {
 	rec = do(t, mux, ident("alice"), http.MethodGet, "/api/agent-tokens", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list: status %d, want 200", rec.Code)
+	}
+}
+
+func TestAdminAgentTokens(t *testing.T) {
+	t.Setenv("DIBS_ADMINS", "root")
+	_, mux, tokens := newAgentTokenFixture(t)
+	body, secret := mustCreateAgentToken(t, mux, "alice", "leaked")
+	id := tokenID(t, body)
+
+	// Non-admins are refused on both routes.
+	if r := do(t, mux, ident("alice"), http.MethodGet, "/api/admin/agent-tokens?owner=alice", ""); r.Code != http.StatusForbidden {
+		t.Fatalf("non-admin list: status %d, want 403", r.Code)
+	}
+	if r := do(t, mux, ident("alice"), http.MethodDelete, "/api/admin/agent-tokens/"+id, ""); r.Code != http.StatusForbidden {
+		t.Fatalf("non-admin revoke: status %d, want 403", r.Code)
+	}
+	if r := do(t, mux, ident("root"), http.MethodGet, "/api/admin/agent-tokens", ""); r.Code != http.StatusBadRequest {
+		t.Fatalf("list without owner: status %d, want 400", r.Code)
+	}
+	rec := do(t, mux, ident("root"), http.MethodGet, "/api/admin/agent-tokens?owner=alice", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), id) || strings.Contains(rec.Body.String(), secret) {
+		t.Fatalf("admin list: status %d body %s", rec.Code, rec.Body.String())
+	}
+	if r := do(t, mux, ident("root"), http.MethodDelete, "/api/admin/agent-tokens/no-such-id", ""); r.Code != http.StatusNotFound {
+		t.Fatalf("unknown id: status %d, want 404", r.Code)
+	}
+	if r := do(t, mux, ident("root"), http.MethodDelete, "/api/admin/agent-tokens/"+id, ""); r.Code != http.StatusOK {
+		t.Fatalf("admin revoke: status %d body %s", r.Code, r.Body.String())
+	}
+	if _, err := tokens.Verify(secret); !errors.Is(err, agenttoken.ErrUnverified) {
+		t.Fatalf("admin-revoked secret still verifies: %v", err)
+	}
+}
+
+func TestAdminAgentTokensUnwiredAndStoreError(t *testing.T) {
+	t.Setenv("DIBS_ADMINS", "root")
+	a, mux := newAPIFixture(t)
+	rec := do(t, mux, ident("root"), http.MethodGet, "/api/admin/agent-tokens?owner=alice", "")
+	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), `"tokens":[]`) {
+		t.Fatalf("unwired list: status %d body %s", rec.Code, rec.Body.String())
+	}
+	if r := do(t, mux, ident("root"), http.MethodDelete, "/api/admin/agent-tokens/x", ""); r.Code != http.StatusServiceUnavailable {
+		t.Fatalf("unwired revoke: status %d, want 503", r.Code)
+	}
+	a.AgentTokens = &stubAgentTokens{revokeAny: func(string) (bool, error) { return false, errors.New("disk on fire") }}
+	r := do(t, mux, ident("root"), http.MethodDelete, "/api/admin/agent-tokens/x", "")
+	if r.Code != http.StatusInternalServerError || strings.Contains(r.Body.String(), "disk on fire") {
+		t.Fatalf("store error: status %d body %s", r.Code, r.Body.String())
 	}
 }
