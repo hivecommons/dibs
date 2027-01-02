@@ -15,5 +15,8 @@ permissions:
 
 jobs:
   analysis:
+    # The reusable workflow runs entirely on the caller's github.token under
+    # its own job-level permissions and consumes no caller secrets, so none
+    # are passed. If a future pin needs one, pass it by name rather than
+    # widening the grant back to every secret (issue #935).
     uses: hivecommons/infra/.github/workflows/reusable-scorecard.yml@7eaab83306d9246052a49e1cbfc44a0e527e5980 # hivecommons/infra main as of 2026-09-29
-    secrets: inherit
