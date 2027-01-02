@@ -437,7 +437,7 @@ func TestPublicRepoSurfacesHideUnapprovedRegistration(t *testing.T) {
 		t.Fatalf("approve: %v", err)
 	}
 	rec := httptest.NewRecorder()
-	a.HandleRepoNews(rec, repoPathReq("GET /api/repos/outside/project/news", "outside", "project"))
+	a.HandleRepoNews(rec, repoPathReq("/api/repos/outside/project/news", "outside", "project"))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("news on approved: status=%d body=%s", rec.Code, rec.Body.String())
 	}
