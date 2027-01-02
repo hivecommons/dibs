@@ -66,6 +66,8 @@ spec:
         # this fires only when every repo stops succeeding (for example a
         # GitHub rate limit, whose skips are not counted as errors), never for
         # one bad repo. 2d covers a missed day plus ghrate.MaxBackoff (6h).
+        # self_recheck re-reads .dibs.yml proofs every 6h and succeeds even
+        # with nothing registered, so 1d means the pass itself stopped.
         - alert: DibsBackgroundJobStale
           expr: |
             (time() - dibs_background_job_last_success_timestamp_seconds{job="registry_sync"} > 3600)
@@ -75,12 +77,14 @@ spec:
             (time() - dibs_background_job_last_success_timestamp_seconds{job="history_backfill"} > 2 * 24 * 3600)
               or
             (time() - dibs_background_job_last_success_timestamp_seconds{job="news_refresh"} > 2 * 24 * 3600)
+              or
+            (time() - dibs_background_job_last_success_timestamp_seconds{job="self_recheck"} > 24 * 3600)
           for: 5m
           labels:
             severity: warning
           annotations:
             runbook_url: https://github.com/hivecommons/dibs/blob/main/runbooks/incident-response.md#5-background-job-alerts
-            summary: Dibs background job {{ $labels.job }} has not succeeded within its staleness threshold (1h for registry_sync, 8d for catalog_refresh, 2d for history_backfill and news_refresh).
+            summary: Dibs background job {{ $labels.job }} has not succeeded within its staleness threshold (1h for registry_sync, 8d for catalog_refresh, 2d for history_backfill and news_refresh, 1d for self_recheck).
         # A dropped notification is otherwise invisible end to end (issue
         # #826): the request still returns 200, the store rolls the
         # notification back on persist error, and the only trace was a Warn

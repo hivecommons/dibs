@@ -121,6 +121,7 @@ func scrapeAllFamilies(t *testing.T) exposition {
 	RecordJob(JobRegistrySync, nil)
 	RecordJob(JobHistoryBackfill, nil)
 	RecordJob(JobNewsRefresh, nil)
+	RecordJob(JobSelfRecheck, nil)
 
 	gateway := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "upstream down", http.StatusBadGateway)

@@ -324,16 +324,17 @@ func (a *API) repoTickers(ideas []*store.Idea) []RepoTicker {
 }
 
 // HandleRepoIndex serves GET /api/repos/{org}/{repo}/index — the chart
-// series for one listed repo. Public: aggregate numbers only.
+// series for one listed repo. Public: aggregate numbers only. A repo whose
+// self-registration is not approved is not a listed repo (#928).
 func (a *API) HandleRepoIndex(w http.ResponseWriter, r *http.Request) {
 	repoID := r.PathValue("org") + "/" + r.PathValue("repo")
 	rp, err := a.Registry.Get(repoID)
-	if err != nil {
-		if errors.Is(err, registry.ErrNotFound) {
-			writeError(w, http.StatusNotFound, "repo not found")
+	if err != nil || !rp.Listed() {
+		if err != nil && !errors.Is(err, registry.ErrNotFound) {
+			internalError(w, r, err)
 			return
 		}
-		internalError(w, r, err)
+		writeError(w, http.StatusNotFound, "repo not found")
 		return
 	}
 	// Registry lookup is case-insensitive; events and symbols are keyed by

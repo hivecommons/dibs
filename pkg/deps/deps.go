@@ -41,4 +41,7 @@ type Deps struct {
 	// Limiter meters idea creation, intake, refinement and edits per ideator
 	// (nil disables rate limiting — tests only; main always wires it).
 	Limiter *ratelimit.Limiter
+	// Proof reads the .dibs.yml ownership proof for repo registration
+	// (nil disables registration — tests only; main always wires it).
+	Proof *registry.HTTPProofClient
 }

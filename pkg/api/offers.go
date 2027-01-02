@@ -183,7 +183,10 @@ func (a *API) handleOffer(w http.ResponseWriter, r *http.Request) {
 		a.offerExternal(w, r, idea, in.RepoID)
 		return
 	}
-	if !rp.AcceptingIdeas {
+	// An unapproved self-registration is not a venue yet (#928): the offer
+	// is refused with the same not-accepting answer, which leaks nothing
+	// about the registration's existence or state.
+	if !rp.AcceptingIdeas || !rp.Listed() {
 		writeError(w, http.StatusBadRequest, "repo is not accepting ideas")
 		return
 	}
@@ -298,7 +301,10 @@ func (a *API) handleIdeatorPass(w http.ResponseWriter, r *http.Request) {
 }
 
 // ownedRepo loads the repo from the path and enforces that the caller owns
-// it.
+// it. A self-registration that is not admin-approved is not a venue yet
+// (#928): its owner can still edit the profile, but the feed and decide
+// routes wait for approval — a revoked registration must not keep
+// accepting ideas either.
 func (a *API) ownedRepo(w http.ResponseWriter, r *http.Request) *registry.RepoProfile {
 	repoID := r.PathValue("org") + "/" + r.PathValue("repo")
 	rp, err := a.Registry.Get(repoID)
@@ -308,6 +314,10 @@ func (a *API) ownedRepo(w http.ResponseWriter, r *http.Request) *registry.RepoPr
 	}
 	if !strings.EqualFold(rp.Owner, identity(r).Username) {
 		writeError(w, http.StatusForbidden, "only the repo owner can do this")
+		return nil
+	}
+	if !rp.Listed() {
+		writeError(w, http.StatusForbidden, "this repo's registration is not approved")
 		return nil
 	}
 	return rp
