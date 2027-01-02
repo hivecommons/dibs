@@ -215,6 +215,17 @@ func TestGitHubGetIssueBuildError(t *testing.T) {
 	}
 }
 
+// TestGitHubAPIBase pins the REST API base: the public default when
+// BaseURL is unset, and the configured override the tests rely on.
+func TestGitHubAPIBase(t *testing.T) {
+	if got := (&GitHub{}).apiBase(); got != "https://api.github.com" {
+		t.Errorf("apiBase() = %q, want https://api.github.com", got)
+	}
+	if got := (&GitHub{BaseURL: "http://api.test"}).apiBase(); got != "http://api.test" {
+		t.Errorf("apiBase() with BaseURL set = %q, want the override", got)
+	}
+}
+
 // TestGitHubRepoURL pins the web URL construction.
 func TestGitHubRepoURL(t *testing.T) {
 	if got := (&GitHub{}).RepoURL("org/repo"); got != "https://github.com/org/repo" {
