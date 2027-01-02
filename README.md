@@ -109,7 +109,7 @@ deployments also work.
 | `pkg/agenttoken` | Dibs-issued durable credentials for non-interactive clients (MCP endpoint, ingest pollers): hashed-at-rest store with per-owner cap, revocation and retention |
 | `pkg/mcpserver` | Streamable HTTP MCP endpoint exposing Dibs tools (see [Submit ideas from your agent](#submit-ideas-from-your-agent)) |
 | `pkg/intake` | Extracts idea text from uploaded documents or transcribed audio |
-| `pkg/ratelimit` | Per-ideator rolling hour/day budgets for creating, uploading, refining, editing and agent-token changes (see [the trust design](docs/idea-intake-trust.md#per-ideator-rate-limits)) |
+| `pkg/ratelimit` | Per-ideator rolling hour/day budgets for creating, uploading, refining, editing and agent-token minting (see [the trust design](docs/idea-intake-trust.md#per-ideator-rate-limits)) |
 | `pkg/game` | Gamification layer — points, levels, badges — recomputed from stored idea state, never a mutable counter |
 | `pkg/catalog` | Builds and searches a separate CNCF project catalog |
 | `pkg/history` | Backfills public GitHub activity for hive-managed repos; persists daily counts for repo index charts |
