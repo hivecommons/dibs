@@ -38,9 +38,11 @@ const (
 	OpRefine Op = "refine"
 	// OpEdit is one change to an idea's content, across all the author's ideas.
 	OpEdit Op = "edit"
-	// OpAgentToken is minting or revoking an agent token. The store writes
-	// are cheap but fsynced, so the loop is bounded like every other
-	// persisting write.
+	// OpAgentToken is minting an agent token. The store write is cheap but
+	// fsynced, so the loop is bounded like every other persisting write.
+	// Revoking an agent token is deliberately not charged: a revoke only
+	// shrinks the store, and a leaked token must stay revocable after the
+	// mint budget is spent.
 	OpAgentToken Op = "agent_token"
 )
 
@@ -50,7 +52,7 @@ var opNouns = map[Op]string{
 	OpIntake:     "uploads and recordings",
 	OpRefine:     "AI refinements",
 	OpEdit:       "idea edits",
-	OpAgentToken: "agent token changes",
+	OpAgentToken: "agent token mints",
 }
 
 const (

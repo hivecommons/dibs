@@ -15,13 +15,16 @@ import (
 // behind auth.Middleware like the rest of the private API, so minting
 // requires a live hub session or a hub-accepted bearer token — the one-time
 // cost that buys an unattended client a credential that never expires with
-// a browser session. The persisting writes are rate-limited like every
-// other write route, so a client cannot loop mint+revoke for unbounded
-// fsynced store writes.
+// a browser session. Only minting is rate-limited: it is the route that
+// grows the store, so a client cannot loop mint+revoke for unbounded
+// fsynced store writes (each loop pass is charged a mint). Revocation is
+// deliberately free: it only shrinks the store — at most once per token,
+// never for a 404 or an idempotent repeat — and a leaked token must stay
+// revocable at the moment its owner's mint budget is already spent.
 func (a *API) registerAgentTokenRoutes(mux Router, basePath string) {
 	mux.HandleFunc("GET "+basePath+"/api/agent-tokens", a.handleListAgentTokens)
 	mux.HandleFunc("POST "+basePath+"/api/agent-tokens", a.limited(ratelimit.OpAgentToken, a.handleCreateAgentToken))
-	mux.HandleFunc("DELETE "+basePath+"/api/agent-tokens/{id}", a.limited(ratelimit.OpAgentToken, a.handleRevokeAgentToken))
+	mux.HandleFunc("DELETE "+basePath+"/api/agent-tokens/{id}", a.handleRevokeAgentToken)
 }
 
 // agentTokenView is one listed token. The plaintext secret is never here:

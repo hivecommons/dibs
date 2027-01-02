@@ -285,10 +285,12 @@ func TestAgentTokenRoutesBehindBasePath(t *testing.T) {
 	}
 }
 
-// The persisting agent-token writes are budgeted like every other write
-// route: over the limit, mint and revoke answer 429 before touching the
-// store, and the listing stays free.
-func TestAgentTokenWritesRateLimited(t *testing.T) {
+// Only minting is budgeted. Revocation must stay available after the mint
+// budget is spent — that is exactly the moment revoking a leaked token
+// matters most — and leaving it free is safe: a revoke only shrinks the
+// store (at most once per token; a 404 or an idempotent repeat writes
+// nothing), so a mint+revoke loop stays bounded by the mint budget alone.
+func TestAgentTokenMintRateLimited(t *testing.T) {
 	a, mux, _ := newAgentTokenFixture(t)
 	l, err := ratelimit.New(t.TempDir(), map[ratelimit.Op]ratelimit.Budget{
 		ratelimit.OpAgentToken: {PerHour: 1, PerDay: 1},
@@ -298,20 +300,24 @@ func TestAgentTokenWritesRateLimited(t *testing.T) {
 	}
 	a.Limiter = l
 
-	rec := do(t, mux, ident("alice"), http.MethodPost, "/api/agent-tokens", `{"name":"first"}`)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("first mint: status %d body %s", rec.Code, rec.Body.String())
+	body, _ := mustCreateAgentToken(t, mux, "alice", "first")
+	rec := do(t, mux, ident("alice"), http.MethodPost, "/api/agent-tokens", `{"name":"second"}`)
+	want429(t, rec)
+
+	// The mint budget is spent, yet both a real revocation and a miss still
+	// answer as the store decides, never 429.
+	rec = do(t, mux, ident("alice"), http.MethodDelete, "/api/agent-tokens/"+tokenID(t, body), "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("revoke over mint budget: status %d, want 200, body %s", rec.Code, rec.Body.String())
 	}
-	rec = do(t, mux, ident("alice"), http.MethodPost, "/api/agent-tokens", `{"name":"second"}`)
-	want429(t, rec)
-
-	// Revocation shares the same budget, so the mint+revoke loop is bounded.
 	rec = do(t, mux, ident("alice"), http.MethodDelete, "/api/agent-tokens/whatever", "")
-	want429(t, rec)
+	if rec.Code != http.StatusNotFound {
+		t.Fatalf("unknown revoke over mint budget: status %d, want 404", rec.Code)
+	}
 
-	// The read-only listing is not budgeted.
+	// The read-only listing is not budgeted either.
 	rec = do(t, mux, ident("alice"), http.MethodGet, "/api/agent-tokens", "")
 	if rec.Code != http.StatusOK {
-		t.Fatalf("list: status %d body %s", rec.Code, rec.Body.String())
+		t.Fatalf("list: status %d, want 200", rec.Code)
 	}
 }
