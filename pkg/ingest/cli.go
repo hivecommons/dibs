@@ -43,7 +43,7 @@ func AddFlags(fs *flag.FlagSet, source, unit, defaultTags string, getenv func(st
 	return &Flags{
 		source:    source,
 		server:    fs.String("server", orDefault(getenv(EnvServer), DefaultServer), "Dibs base URL (including any base path); $"+EnvServer),
-		token:     fs.String("token", "", "hub bearer token; prefer $"+EnvToken+" since flags are visible to other local users"),
+		token:     fs.String("token", "", "bearer credential (an agent token is recommended); prefer $"+EnvToken+" since flags are visible to other local users"),
 		interval:  fs.Duration("interval", 0, "poll interval (e.g. 15m); 0 runs once, for cron/launchd"),
 		cursor:    fs.String("cursor", "", "cursor file (default ~/.dibs/"+source+"-cursor.json)"),
 		sinceDays: fs.Int("since-days", DefaultSinceDays, "how many days back the first run looks"),

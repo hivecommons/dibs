@@ -55,6 +55,10 @@ type API struct {
 	Issues IssueLookup
 	// Notify is the in-app notification store (nil disables).
 	Notify Notifier
+	// AgentTokens mints and revokes the durable credentials non-interactive
+	// clients use (nil disables the routes' write side and the listing
+	// degrades to empty, mirroring Notify).
+	AgentTokens AgentTokenStore
 	// Limiter meters intake work per ideator (nil disables).
 	Limiter RateLimiter
 
@@ -97,6 +101,7 @@ func (a *API) Register(mux Router, basePath string) {
 	mux.HandleFunc("PUT "+basePath+"/api/repos/{org}/{repo}", a.handleUpdateRepo)
 	a.registerOfferRoutes(mux, basePath)
 	a.registerSettlement(mux, basePath)
+	a.registerAgentTokenRoutes(mux, basePath)
 }
 
 func writeJSON(w http.ResponseWriter, status int, v any) {

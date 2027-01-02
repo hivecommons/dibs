@@ -34,6 +34,7 @@ import (
 	"io"
 	"log/slog"
 	"net/http"
+	"strings"
 	"time"
 )
 
@@ -183,13 +184,16 @@ type Middleware struct {
 }
 
 // Wrap returns next guarded by the session check.
+//
+// A request authenticates with the hub session cookie, or — when it carries
+// no cookie — with an Authorization bearer token the hub accepts (a GitHub
+// token for a registered hub user). The bearer path is what lets a
+// non-browser client mint an agent token once (hivecommons/dibs#926)
+// without ever copying a session cookie; Dibs-issued agent tokens
+// themselves are scoped to the MCP endpoint and are NOT accepted here.
 func (m *Middleware) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var session string
-		if c, err := r.Cookie(SessionCookieName); err == nil {
-			session = c.Value
-		}
-		id, err := m.Hub.WhoAmI(r.Context(), session)
+		id, err := m.authenticate(r)
 		if err != nil {
 			m.reject(w, r, err)
 			return
@@ -197,6 +201,31 @@ func (m *Middleware) Wrap(next http.Handler) http.Handler {
 		id.Admin = IsAdmin(id.Username)
 		next.ServeHTTP(w, r.WithContext(WithIdentity(r.Context(), id)))
 	})
+}
+
+// authenticate resolves the request's identity: the session cookie when the
+// request carries one, otherwise the bearer token, otherwise an empty
+// session (which the hub rejects as unauthenticated).
+func (m *Middleware) authenticate(r *http.Request) (*Identity, error) {
+	if c, err := r.Cookie(SessionCookieName); err == nil && c.Value != "" {
+		return m.Hub.WhoAmI(r.Context(), c.Value)
+	}
+	if token := bearerToken(r); token != "" {
+		if verifier, ok := m.Hub.(BearerHubClient); ok {
+			return verifier.WhoAmIBearer(r.Context(), token)
+		}
+	}
+	return m.Hub.WhoAmI(r.Context(), "")
+}
+
+// bearerToken returns the Authorization bearer credential, or "".
+func bearerToken(r *http.Request) string {
+	const prefix = "Bearer "
+	authz := r.Header.Get("Authorization")
+	if len(authz) <= len(prefix) || authz[:len(prefix)] != prefix {
+		return ""
+	}
+	return strings.TrimSpace(authz[len(prefix):])
 }
 
 func (m *Middleware) reject(w http.ResponseWriter, r *http.Request, err error) {

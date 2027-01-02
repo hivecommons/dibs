@@ -67,6 +67,7 @@ writable only for the restore), with writers stopped as in [Restore](#restore).
 | Pod crash-loops and its log has `opening repo history store: history: corrupt repo-history.json`, `opening repo news store: news: corrupt repo-news.json` or `opening CNCF catalog: catalog: corrupt cncf-catalog.json` | Delete that file ([below](#corrupt-derived-cache)); it is a derived cache that Dibs rebuilds, no restore needed. |
 | Pod crash-loops and its log has `opening repo registry: registry: corrupt repos.json` | Restore `repos.json` from the newest good backup ([Restore](#restore)); deleting it loses owner-edited registry fields ([below](#corrupt-reposjson)). |
 | Pod crash-loops and its log has `opening notification store: notify: corrupt notifications.json` | Restore `notifications.json` from the newest good backup ([Restore](#restore)); deleting it empties every user's feed ([below](#corrupt-notificationsjson)). |
+| Pod crash-loops and its log has `opening agent token store: agenttoken: corrupt agent-tokens.json` | Restore `agent-tokens.json` from the newest good backup ([Restore](#restore)); deleting it revokes every agent token and each owner must mint a new one ([below](#corrupt-agent-tokensjson)). |
 | Pod crash-loops and its log has `reading <file>: ... permission denied` for any of the store files above (`store: reading index: ... permission denied` for `ideas/index.json`) | Not corruption: the file has the wrong owner or mode, often after a restore. Fix it to `65532:65532` from a one-off pod ([below](#wrong-ownership)), then restart. |
 | Many files missing or bad data written by a release | Roll back first ([release-rollback.md](release-rollback.md)), then restore. |
 
@@ -162,6 +163,21 @@ created since that backup are lost.
 Delete it instead (as for a [derived cache](#corrupt-derived-cache), with the
 command `["rm","-v","/data/notifications.json"]`) only when no backup has a
 usable copy: Dibs then starts with every feed empty.
+
+### Corrupt agent-tokens.json
+
+`agent-tokens.json` holds the hashed agent credentials unattended clients
+(MCP endpoint, ingest pollers) authenticate with; nothing else regenerates
+them. Restore it from the newest backup whose copy parses, as in
+[Restore](#restore), extracting only `./agent-tokens.json`. Tokens minted
+since that backup stop working; their owners re-mint.
+
+Delete it instead (as for a [derived cache](#corrupt-derived-cache), with the
+command `["rm","-v","/data/agent-tokens.json"]`) only when no backup has a
+usable copy: Dibs then starts with no agent tokens, every unattended client
+gets `auth: not authenticated`, and each owner mints a new token (see the
+README's Token section). The file stores only SHA-256 hashes, so a deleted or
+leaked copy exposes no usable secrets.
 
 ### Wrong ownership
 

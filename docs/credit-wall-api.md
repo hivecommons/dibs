@@ -36,9 +36,12 @@ Times are JSON strings in Go's RFC 3339 format, potentially with fractional
 seconds. `?` in the schema notation below means a field may be omitted, not that
 it is JSON `null`. Arrays without entries are `[]` unless noted otherwise.
 
-Authenticated HTTP routes use the hub's `hive_hub_user` session cookie. The
-`Authorization: Bearer` flow described for [MCP](../README.md#submit-ideas-from-your-agent)
-is **not** authentication for these REST routes. Browser writes must be
+Authenticated HTTP routes use the hub's `hive_hub_user` session cookie, or —
+when the request carries no cookie — an `Authorization: Bearer` token the hub
+accepts (a GitHub token for a registered hub user; that is also how an
+[agent token](../README.md#token) is minted). Dibs-issued agent tokens
+(`dibs_…`) are scoped to the MCP endpoint and are **not** authentication for
+these REST routes. Browser writes must be
 same-origin: the CSRF guard rejects cross-origin requests, including sibling
 subdomains. Never embed session credentials in a public dashboard.
 

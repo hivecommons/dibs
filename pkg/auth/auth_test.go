@@ -184,3 +184,101 @@ func TestMiddlewareHubDown(t *testing.T) {
 		t.Fatalf("status = %d, want 502", rec.Code)
 	}
 }
+
+func TestMiddlewareBearerWhenNoCookie(t *testing.T) {
+	hub := &FakeHub{
+		Sessions:     map[string]Identity{"s1": {Username: "bob"}},
+		BearerTokens: map[string]Identity{"gh-token": {Username: "alice"}},
+	}
+	mw := newTestMiddleware(hub)
+
+	req := httptest.NewRequest("GET", "/ideas/api/agent-tokens", nil)
+	req.Header.Set("Authorization", "Bearer gh-token")
+	rec := httptest.NewRecorder()
+	mw.Wrap(echoIdentity()).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
+	}
+	if rec.Body.String() != "alice" {
+		t.Fatalf("bearer identity not attached: %q", rec.Body.String())
+	}
+}
+
+func TestMiddlewareCookieWinsOverBearer(t *testing.T) {
+	hub := &FakeHub{
+		Sessions:     map[string]Identity{"s1": {Username: "bob"}},
+		BearerTokens: map[string]Identity{"gh-token": {Username: "alice"}},
+	}
+	mw := newTestMiddleware(hub)
+
+	req := httptest.NewRequest("GET", "/ideas/api/ideas", nil)
+	req.AddCookie(&http.Cookie{Name: SessionCookieName, Value: "s1"})
+	req.Header.Set("Authorization", "Bearer gh-token")
+	rec := httptest.NewRecorder()
+	mw.Wrap(echoIdentity()).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusOK || rec.Body.String() != "bob" {
+		t.Fatalf("cookie must take precedence: status %d body %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestMiddlewareBadBearerRejected(t *testing.T) {
+	hub := &FakeHub{BearerTokens: map[string]Identity{"gh-token": {Username: "alice"}}}
+	mw := newTestMiddleware(hub)
+
+	req := httptest.NewRequest("GET", "/ideas/api/ideas", nil)
+	req.Header.Set("Authorization", "Bearer wrong")
+	rec := httptest.NewRecorder()
+	mw.Wrap(echoIdentity()).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}
+
+type cookieOnlyHub struct{ inner *FakeHub }
+
+func (c cookieOnlyHub) WhoAmI(ctx context.Context, session string) (*Identity, error) {
+	return c.inner.WhoAmI(ctx, session)
+}
+
+func TestMiddlewareBearerNeedsBearerCapableHub(t *testing.T) {
+	hub := &cookieOnlyHub{inner: &FakeHub{
+		Sessions:     map[string]Identity{"s1": {Username: "bob"}},
+		BearerTokens: map[string]Identity{"gh-token": {Username: "alice"}},
+	}}
+	mw := newTestMiddleware(hub)
+
+	req := httptest.NewRequest("GET", "/ideas/api/ideas", nil)
+	req.Header.Set("Authorization", "Bearer gh-token")
+	rec := httptest.NewRecorder()
+	mw.Wrap(echoIdentity()).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401: a hub without bearer support must not leak the token to the cookie path", rec.Code)
+	}
+}
+
+func TestBearerTokenParsing(t *testing.T) {
+	cases := []struct {
+		header string
+		want   string
+	}{
+		{"", ""},
+		{"Basic dXNlcjpwYXNz", ""},
+		{"Bearer", ""},
+		{"Bearer ", ""},
+		{"Bearer  padded  ", "padded"},
+		{"bearer lower", ""},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest("GET", "/", nil)
+		if tc.header != "" {
+			req.Header.Set("Authorization", tc.header)
+		}
+		if got := bearerToken(req); got != tc.want {
+			t.Errorf("bearerToken(%q) = %q, want %q", tc.header, got, tc.want)
+		}
+	}
+}

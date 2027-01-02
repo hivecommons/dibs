@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/hivecommons/dibs/pkg/agenttoken"
 	"github.com/hivecommons/dibs/pkg/api"
 	"github.com/hivecommons/dibs/pkg/auth"
 	"github.com/hivecommons/dibs/pkg/catalog"
@@ -229,6 +230,11 @@ func run(args []string, stdout, stderr io.Writer, serve func(*http.Server) error
 		return fmt.Errorf("opening notification store: %w", err)
 	}
 
+	agentTokens, err := agenttoken.New(dataDir)
+	if err != nil {
+		return fmt.Errorf("opening agent token store: %w", err)
+	}
+
 	limiter, err := ratelimit.New(dataDir, ratelimit.BudgetsFromEnv())
 	if err != nil {
 		return fmt.Errorf("opening rate limit store: %w", err)
@@ -315,15 +321,16 @@ func run(args []string, stdout, stderr io.Writer, serve func(*http.Server) error
 		HubURL:   hubURL,
 		Hub:      &auth.HTTPHubClient{BaseURL: hubURL},
 		Deps: deps.Deps{
-			Store:    st,
-			Registry: reg,
-			History:  hist,
-			News:     newsStore,
-			Engine:   engine,
-			Settler:  settler,
-			Issues:   issueLookup,
-			Notify:   notifications,
-			Limiter:  limiter,
+			Store:       st,
+			Registry:    reg,
+			History:     hist,
+			News:        newsStore,
+			Engine:      engine,
+			Settler:     settler,
+			Issues:      issueLookup,
+			Notify:      notifications,
+			AgentTokens: agentTokens,
+			Limiter:     limiter,
 		},
 		Version: gitHash,
 	})

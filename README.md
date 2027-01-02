@@ -155,7 +155,10 @@ See [ROADMAP.md](ROADMAP.md) for what is planned next. Delivery history:
 - **Wave 2 (done):** LLM matching + TLDRs, swipe UX ("offer" / "pass"), issue settlement (credited GitHub issues), notifications.
 - **Wave 3 (done):** deployment (GHCR image + [`deploy/` manifests](deploy/README.md) for dibs.hivecommons.dev), public landing page, public credit wall, ideator profile stats.
 - **Wave 4 (done):** matchmaker settlement — the ideator files a prefilled GitHub issue themselves (native attribution, `ideated` label) and confirms the issue URL; LLM-assisted idea refinement on posting and repo-tailored expansion on submission; token-based settlement demoted to legacy.
-- **Later:** cookie-domain/hub-OAuth session sharing, non-hive receptor repos, idea economics.
+- **Later:** non-hive receptor repos, idea economics. (Cookie-domain/hub-OAuth
+  session sharing is no longer needed for agents — the MCP endpoint and the
+  ingest pollers now authenticate with revocable Dibs agent tokens; what
+  remains of session sharing is a browser-session concern on the hub's side.)
 
 ## Deployment
 
@@ -229,12 +232,35 @@ results, so a client should handle both.
 
 ### Token
 
-Use `Authorization: Bearer <token>`. Dibs first asks the Hive Hub
-`/api/saas/whoami` endpoint to verify the bearer token server-to-server; the
-hub already accepts GitHub bearer tokens for registered hub users. If that is
-not practical, copy the raw `hive_hub_user` cookie value from your browser
-after signing in at `https://hive.hivecommons.dev`; Dibs falls back to verifying
-that value through the same hub `whoami` cookie flow used by the web UI.
+Use `Authorization: Bearer <token>`. Which token depends on the client:
+
+- **Agent token — the default for agents and unattended pollers.** A
+  Dibs-issued credential that never expires with a browser session and is
+  revoked on its own. Mint one while signed in (the example uses a GitHub
+  token the hub accepts; the raw `hive_hub_user` cookie value works too):
+
+  ```sh
+  curl -X POST -H 'Authorization: Bearer $(gh auth token)' \
+    -d '{"name":"nightly poller"}' \
+    https://dibs.hivecommons.dev/api/agent-tokens
+  ```
+
+  The response carries the secret exactly once (the `token` field, a `dibs_…`
+  value) — store it like a password; Dibs keeps only a hash. List your tokens
+  with `GET /api/agent-tokens` and revoke one with
+  `DELETE /api/agent-tokens/{id}` (at most 10 stay active per account; the
+  listing shows when each was last used). An agent token only works on the
+  MCP endpoint — and the ingest pollers through it — so a leaked one cannot
+  drive the web API, accept offers, or mint more tokens.
+- **GitHub token.** Dibs asks the Hive Hub `/api/saas/whoami` endpoint to
+  verify the bearer token server-to-server; the hub already accepts GitHub
+  bearer tokens for registered hub users.
+- **Hub session cookie value — last resort for interactive use.** Copy the
+  raw `hive_hub_user` cookie value from your browser after signing in at
+  `https://hive.hivecommons.dev`; Dibs falls back to verifying that value
+  through the same hub `whoami` cookie flow used by the web UI. It stops
+  working when the hub session ends, which is exactly why anything
+  unattended should carry an agent token instead.
 
 In Chrome/Edge: open DevTools → Application → Cookies →
 `https://hive.hivecommons.dev` (or `https://dibs.hivecommons.dev`) → copy the
@@ -245,15 +271,18 @@ In Chrome/Edge: open DevTools → Application → Cookies →
 If `submit_idea` or `list_my_ideas` fails with `auth: not authenticated` (in
 `dibs ingest plaud` / `dibs ingest wisprflow` logs it appears as
 `dibs: submit_idea: auth: not authenticated`), the request carried no
-`Authorization` header or the hub rejected the token. The usual cause is an
-expired `hive_hub_user` cookie value: it is a session credential, so it stops
-working when the hub session ends. To recover:
+`Authorization` header or the credential was rejected. The usual causes are a
+revoked agent token, or an expired `hive_hub_user` cookie value (a session
+credential, so it stops working when the hub session ends). To recover:
 
-1. Sign in again at `https://hive.hivecommons.dev`, then re-copy the new
-   `hive_hub_user` cookie value (steps above).
-2. Or use a fresh GitHub token (for example from `gh auth token`) for a
+1. If you use an agent token, check whether it was revoked
+   (`GET /api/agent-tokens`, signed in as above) and mint a fresh one if so.
+2. If you use the cookie value, sign in again at
+   `https://hive.hivecommons.dev`, then re-copy the new `hive_hub_user`
+   cookie value (steps above).
+3. Or use a fresh GitHub token (for example from `gh auth token`) for a
    hub-registered account.
-3. Update the token in your MCP client config, or `export DIBS_TOKEN=...` for
+4. Update the token in your MCP client config, or `export DIBS_TOKEN=...` for
    the ingest pollers, and retry.
 
 ### Claude Code
@@ -387,7 +416,7 @@ go install github.com/hivecommons/dibs/cmd/dibs@latest
 This puts `dibs` in `$(go env GOPATH)/bin` (or `$GOBIN`); add that folder to
 your `PATH`, or copy it to `/usr/local/bin`, where the launchd example below
 expects it. The ingest commands submit to `https://dibs.hivecommons.dev` by
-default (`--server` or `$DIBS_URL` to change it) and read your hub token from
+default (`--server` or `$DIBS_URL` to change it) and read your credential from
 `$DIBS_TOKEN` (see [Token](#token)).
 
 Binaries installed with `go install` report `dibs unknown (unknown)` from
@@ -418,7 +447,7 @@ Dibs, tagged `plaud`, with the Plaud summary and transcript as its body.
 
 ```sh
 # Once: sign in to Plaud — see "First run: Plaud sign-in" below
-# (the token stays in ~/.plaud). Then, with your hub token (see "Token" above):
+# (the token stays in ~/.plaud). Then, with your agent token (see "Token" above):
 export DIBS_TOKEN=...
 dibs ingest plaud --dry-run          # first time: see what would be submitted
 dibs ingest plaud                    # one pass, for cron/launchd
@@ -465,7 +494,7 @@ poller and the token store agree).
 | Flag | Default | Purpose |
 |---|---|---|
 | `--server` | `$DIBS_URL` or `https://dibs.hivecommons.dev` | Dibs base URL (including any base path) |
-| `--token` | `$DIBS_TOKEN` | Hub bearer token; prefer the env var, flags show up in `ps`. Never logged |
+| `--token` | `$DIBS_TOKEN` | Bearer credential (an agent token is recommended for pollers); prefer the env var, flags show up in `ps`. Never logged |
 | `--interval` | `0` | Poll interval; `0` runs once |
 | `--cursor` | `~/.dibs/plaud-cursor.json` | Submitted Plaud ids, newest recording time, recent submission times |
 | `--mcp-command` | `$DIBS_PLAUD_MCP_COMMAND` or `npx -y @plaud-ai/mcp@0.3.15` | Plaud MCP server command (whitespace-separated, no shell quoting) |
@@ -589,7 +618,7 @@ the full dictation (your edit if you made one, otherwise Flow's formatted
 text) with a footer giving the dictation time and the app.
 
 ```sh
-export DIBS_TOKEN=...                   # hub bearer token
+export DIBS_TOKEN=...                   # agent token (see "Token" above)
 dibs ingest wisprflow --dry-run         # first time: see what would be submitted
 dibs ingest wisprflow                   # one pass, for cron/launchd
 dibs ingest wisprflow --interval 15m    # or keep polling
@@ -660,6 +689,14 @@ in another:
 go run ./hack/fakehub        # listens on :9999 (override with FAKEHUB_ADDR)
 HUB_URL=http://127.0.0.1:9999 DATA_DIR=./data go run ./cmd/dibs
 curl -H 'Cookie: hive_hub_user=dev' http://127.0.0.1:8080/api/me
+```
+
+The fakehub also accepts a bearer token as the user name (parity with the
+hub's GitHub-token path), so the agent-token flow works locally end to end:
+
+```sh
+curl -X POST -H 'Authorization: Bearer dev' -d '{"name":"dev token"}' \
+  http://127.0.0.1:8080/api/agent-tokens
 ```
 
 To load richer repo profiles than the fixture feed, also set

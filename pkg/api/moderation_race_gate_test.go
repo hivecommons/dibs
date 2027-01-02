@@ -144,6 +144,8 @@ var moderationRaceExempt = map[string]string{
 	"PUT /api/repos/{org}/{repo}":           "writes no idea",
 	"POST /api/notifications/read":          "writes no idea",
 	"POST /api/refine":                      "writes no idea",
+	"POST /api/agent-tokens":                "writes no idea",
+	"DELETE /api/agent-tokens/{id}":         "writes no idea",
 }
 
 // TestModerationRaceGateCoversEveryWriteRoute fails when a non-GET route is

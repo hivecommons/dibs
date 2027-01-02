@@ -15,7 +15,7 @@
       "headers": [
         {
           "name": "Authorization",
-          "description": "Bearer <token> verified by the Hive Hub; required to submit or list your ideas and read your private ideas. See the repository README's Token section.",
+          "description": "Bearer <token>: a Dibs agent token (recommended for unattended clients; see the repository README's Token section) or a token the Hive Hub accepts. Required to submit or list your ideas and read your private ideas.",
           "isRequired": false,
           "isSecret": true
         }

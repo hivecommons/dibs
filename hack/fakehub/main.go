@@ -1,7 +1,9 @@
 // Command fakehub is a tiny dev-only stand-in for the hive hub, implementing
 // the two endpoints Dibs consumes:
 //
-//	GET /api/saas/whoami        — any non-empty hive_hub_user cookie → the dev user
+//	GET /api/saas/whoami        — any non-empty hive_hub_user cookie → the dev user;
+//	                              an Authorization bearer token names the user the
+//	                              same way (parity with the hub's GitHub-token path)
 //	GET /api/saas/dibs/repos  — the repo feed fixture (testdata/dibs-repos.json)
 //
 // Usage:
@@ -9,6 +11,7 @@
 //	go run ./hack/fakehub               # listens on :9999
 //	HUB_URL=http://127.0.0.1:9999 DATA_DIR=./data go run ./cmd/dibs
 //	curl -H 'Cookie: hive_hub_user=dev' http://127.0.0.1:8080/api/me
+//	curl -H 'Authorization: Bearer dev' http://127.0.0.1:8080/api/me
 package main
 
 import (
@@ -17,6 +20,7 @@ import (
 	"log"
 	"net/http"
 	"os"
+	"strings"
 )
 
 func main() {
@@ -40,17 +44,27 @@ var reposFixture []byte
 func newHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/saas/whoami", func(w http.ResponseWriter, r *http.Request) {
-		c, err := r.Cookie("hive_hub_user")
-		if err != nil || c.Value == "" {
+		user := ""
+		if c, err := r.Cookie("hive_hub_user"); err == nil {
+			user = c.Value
+		}
+		if user == "" {
+			// Bearer parity with the real hub (which accepts GitHub tokens):
+			// the token value itself names the dev user.
+			if authz := r.Header.Get("Authorization"); strings.HasPrefix(authz, "Bearer ") {
+				user = strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
+			}
+		}
+		if user == "" {
 			http.Error(w, `{"error":"not authenticated"}`, http.StatusUnauthorized)
 			return
 		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]string{
-			"username":     c.Value,
-			"display_name": "Dev " + c.Value,
-			"email":        c.Value + "@example.com",
-			"avatar_url":   "https://github.com/" + c.Value + ".png",
+			"username":     user,
+			"display_name": "Dev " + user,
+			"email":        user + "@example.com",
+			"avatar_url":   "https://github.com/" + user + ".png",
 		})
 	})
 	mux.HandleFunc("GET /api/saas/dibs/repos", func(w http.ResponseWriter, r *http.Request) {

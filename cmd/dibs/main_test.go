@@ -224,6 +224,7 @@ func TestRunStoreOpenFailures(t *testing.T) {
 		{"repo-news.json", "opening repo news store"},
 		{"cncf-catalog.json", "opening CNCF catalog"},
 		{"notifications.json", "opening notification store"},
+		{"agent-tokens.json", "opening agent token store"},
 		{"rate-limits.json", "opening rate limit store"},
 	}
 	for _, tc := range cases {
