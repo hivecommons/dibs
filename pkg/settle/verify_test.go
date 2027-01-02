@@ -188,6 +188,25 @@ func TestHTTPClientGetIssue(t *testing.T) {
 	}
 }
 
+// TestVerifyFiledIssueMarkerOnlyForge pins the D2 rule for a settlement on
+// a forge other than GitHub (FiledIssue.MarkerOnly): there is no login
+// comparable to the ideator's GitHub identity, so attribution rests on the
+// IdeaMarker — even when the ideator holds a GitHub login.
+func TestVerifyFiledIssueMarkerOnlyForge(t *testing.T) {
+	created := time.Date(2026, 9, 1, 12, 0, 0, 0, time.UTC)
+	idea := &store.Idea{ID: "idea123abc", Author: "octocat", CreatedAt: created}
+	withMarker := &FiledIssue{Author: "anyone", CreatedAt: created.Add(time.Minute), MarkerOnly: true, Body: IdeaMarker("idea123abc")}
+	if err := VerifyFiledIssue(withMarker, idea); err != nil {
+		t.Fatalf("marker-only settlement carrying the marker: %v", err)
+	}
+	// Without the marker even the ideator's own login does not settle:
+	// attribution is issue-to-idea, not issue-to-author.
+	noMarker := &FiledIssue{Author: "octocat", CreatedAt: created.Add(time.Minute), MarkerOnly: true}
+	if err := VerifyFiledIssue(noMarker, idea); err == nil || !strings.Contains(err.Error(), "marker") {
+		t.Fatalf("marker-only settlement without the marker: %v, want marker error", err)
+	}
+}
+
 func TestFakeIssueLookup(t *testing.T) {
 	f := &FakeIssueLookup{Issues: map[string]FiledIssue{"org/repo#1": {Author: "octocat"}}}
 	is, err := f.GetIssue(context.Background(), "org/repo", 1)

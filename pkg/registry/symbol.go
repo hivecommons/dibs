@@ -3,6 +3,8 @@ package registry
 import (
 	"sort"
 	"strings"
+
+	"github.com/hivecommons/dibs/pkg/forge"
 )
 
 const repoSymbolLen = 4
@@ -145,10 +147,10 @@ func validRepoSymbol(sym string) bool {
 }
 
 func repoSymbolWords(repoID string) ([]string, string) {
-	name := repoID
-	if i := strings.LastIndexByte(repoID, '/'); i >= 0 {
-		name = repoID[i+1:]
-	}
+	// The repo-name half of the ID comes from the forge layer: a
+	// forge-qualified ID's path may have any number of segments, so the
+	// split is not this package's to make.
+	name := forge.RepoName(repoID)
 	var words []string
 	var letters strings.Builder
 	for _, raw := range strings.FieldsFunc(strings.ToUpper(name), func(r rune) bool {

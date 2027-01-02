@@ -261,6 +261,31 @@ func TestValidateRepoID(t *testing.T) {
 	}
 }
 
+// TestValidateRepoIDRejectsUnknownForgeHost pins the D3 host check on repo
+// IDs: a host-bearing ID names a forge Dibs does not know, so it never
+// becomes an external offer target.
+func TestValidateRepoIDRejectsUnknownForgeHost(t *testing.T) {
+	for _, id := range []string{"gitlab.com/org/repo", "gitlab.com/group/sub/project", "codeberg.org/org/repo", "example.com/a/b"} {
+		if err := ValidateRepoID(id); err == nil {
+			t.Errorf("ValidateRepoID(%q) = nil, want unknown-forge error", id)
+		}
+	}
+}
+
+// TestNewIssueURLForUnresolvableRepoKeepsGitHubURL pins launch URL building
+// for an ID that resolves to no forge: today's GitHub URL from the raw
+// string. Such an ID cannot be stored as a TargetRepo (offers validate it
+// first), so this only guards the fallback.
+func TestNewIssueURLForUnresolvableRepoKeepsGitHubURL(t *testing.T) {
+	got, truncated := NewIssueURLFor("gitlab.com/org/repo", "T", "B", true, "")
+	if truncated {
+		t.Fatal("small body must not be truncated")
+	}
+	if !strings.HasPrefix(got, "https://github.com/gitlab.com/org/repo/issues/new?") {
+		t.Fatalf("url: %q", got)
+	}
+}
+
 // TestFootersUseCanonicalHost pins the outbound branding hosts. These footer
 // strings are written permanently into third-party issue trackers, so they
 // cannot be corrected after the fact: a regression here is not a stale

@@ -39,8 +39,15 @@ the project is headed next.
    limits shipped too ([#789](https://github.com/hivecommons/dibs/issues/789)),
    and so did the actionable-detail quality hint
    ([#912](https://github.com/hivecommons/dibs/issues/912)).
-2. **Forge and repo coverage:** define what it takes to support issue hosts other than GitHub
-   targets while growing the repository registry beyond hive-managed projects.
+2. **Forge and repo coverage:** support issue hosts other than GitHub and grow
+   the repository registry beyond hive-managed projects. The
+   [forge and repo coverage design](docs/forge-and-repo-coverage.md)
+   ([#925](https://github.com/hivecommons/dibs/issues/925)) defines the scope.
+   It splits the work into a per-host forge abstraction for settlement
+   ([#927](https://github.com/hivecommons/dibs/issues/927)) and owner-verified
+   registration of non-hive repos as matching venues
+   ([#928](https://github.com/hivecommons/dibs/issues/928)). A second forge is
+   added only when a real receiving project asks for it.
 
 ## Deferred / non-goals
 
