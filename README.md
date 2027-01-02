@@ -155,10 +155,11 @@ See [ROADMAP.md](ROADMAP.md) for what is planned next. Delivery history:
 - **Wave 2 (done):** LLM matching + TLDRs, swipe UX ("offer" / "pass"), issue settlement (credited GitHub issues), notifications.
 - **Wave 3 (done):** deployment (GHCR image + [`deploy/` manifests](deploy/README.md) for dibs.hivecommons.dev), public landing page, public credit wall, ideator profile stats.
 - **Wave 4 (done):** matchmaker settlement — the ideator files a prefilled GitHub issue themselves (native attribution, `ideated` label) and confirms the issue URL; LLM-assisted idea refinement on posting and repo-tailored expansion on submission; token-based settlement demoted to legacy.
-- **Later:** non-hive receptor repos, idea economics. (Cookie-domain/hub-OAuth
-  session sharing is no longer needed for agents — the MCP endpoint and the
-  ingest pollers now authenticate with revocable Dibs agent tokens; what
-  remains of session sharing is a browser-session concern on the hub's side.)
+- **Later:** cookie-domain/hub-OAuth session sharing (now only a browser-session
+  concern on the hub's side — the MCP endpoint and the ingest pollers
+  authenticate with revocable Dibs agent tokens instead), idea economics.
+  Non-hive receptor repos are now near term, see
+  [forge and repo coverage](docs/forge-and-repo-coverage.md).
 
 ## Deployment
 
