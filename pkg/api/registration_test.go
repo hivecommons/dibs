@@ -417,7 +417,7 @@ func TestPublicRepoSurfacesHideUnapprovedRegistration(t *testing.T) {
 
 	for _, h := range []struct {
 		name string
-		call func(w *httptest.ResponseRecorder, r *http.Request)
+		call func(w http.ResponseWriter, r *http.Request)
 	}{
 		{"index", a.HandleRepoIndex},
 		{"news", a.HandleRepoNews},
