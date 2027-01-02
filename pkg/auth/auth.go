@@ -36,6 +36,8 @@ import (
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/hivecommons/dibs/pkg/agenttoken"
 )
 
 // SessionCookieName is the hub's session cookie, set on the shared domain by
@@ -211,6 +213,14 @@ func (m *Middleware) authenticate(r *http.Request) (*Identity, error) {
 		return m.Hub.WhoAmI(r.Context(), c.Value)
 	}
 	if token := bearerToken(r); token != "" {
+		// A Dibs-issued agent token is scoped to the MCP endpoint and is
+		// never forwarded to the hub — not even to be rejected there — so
+		// the plaintext secret stays inside this process
+		// (hivecommons/dibs#926). It fails closed like any unknown
+		// credential.
+		if strings.HasPrefix(token, agenttoken.TokenPrefix) {
+			return nil, ErrUnauthenticated
+		}
 		if verifier, ok := m.Hub.(BearerHubClient); ok {
 			return verifier.WhoAmIBearer(r.Context(), token)
 		}
@@ -220,12 +230,11 @@ func (m *Middleware) authenticate(r *http.Request) (*Identity, error) {
 
 // bearerToken returns the Authorization bearer credential, or "".
 func bearerToken(r *http.Request) string {
-	const prefix = "Bearer "
 	authz := r.Header.Get("Authorization")
-	if len(authz) <= len(prefix) || authz[:len(prefix)] != prefix {
+	if !strings.HasPrefix(authz, "Bearer ") {
 		return ""
 	}
-	return strings.TrimSpace(authz[len(prefix):])
+	return strings.TrimSpace(strings.TrimPrefix(authz, "Bearer "))
 }
 
 func (m *Middleware) reject(w http.ResponseWriter, r *http.Request, err error) {

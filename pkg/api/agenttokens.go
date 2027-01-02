@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/hivecommons/dibs/pkg/agenttoken"
+	"github.com/hivecommons/dibs/pkg/ratelimit"
 )
 
 // registerAgentTokenRoutes mounts the agent-token management routes: the
@@ -14,11 +15,13 @@ import (
 // behind auth.Middleware like the rest of the private API, so minting
 // requires a live hub session or a hub-accepted bearer token — the one-time
 // cost that buys an unattended client a credential that never expires with
-// a browser session.
+// a browser session. The persisting writes are rate-limited like every
+// other write route, so a client cannot loop mint+revoke for unbounded
+// fsynced store writes.
 func (a *API) registerAgentTokenRoutes(mux Router, basePath string) {
 	mux.HandleFunc("GET "+basePath+"/api/agent-tokens", a.handleListAgentTokens)
-	mux.HandleFunc("POST "+basePath+"/api/agent-tokens", a.handleCreateAgentToken)
-	mux.HandleFunc("DELETE "+basePath+"/api/agent-tokens/{id}", a.handleRevokeAgentToken)
+	mux.HandleFunc("POST "+basePath+"/api/agent-tokens", a.limited(ratelimit.OpAgentToken, a.handleCreateAgentToken))
+	mux.HandleFunc("DELETE "+basePath+"/api/agent-tokens/{id}", a.limited(ratelimit.OpAgentToken, a.handleRevokeAgentToken))
 }
 
 // agentTokenView is one listed token. The plaintext secret is never here:
@@ -74,21 +77,18 @@ func (a *API) handleCreateAgentToken(w http.ResponseWriter, r *http.Request) {
 	rec, secret, err := a.AgentTokens.Create(identity(r).Username, in.Name)
 	var ve *agenttoken.ValidationError
 	switch {
-	case err == nil:
 	case errors.Is(err, agenttoken.ErrTooMany):
 		writeError(w, http.StatusConflict, "agent token limit reached; revoke one first")
-		return
 	case errors.As(err, &ve):
 		writeError(w, http.StatusBadRequest, ve.Msg)
-		return
-	default:
+	case err != nil:
 		internalError(w, r, err)
-		return
+	default:
+		writeJSON(w, http.StatusCreated, map[string]any{
+			"id": rec.ID, "name": rec.Name, "token": secret,
+			"createdAt": rec.CreatedAt.UTC().Format(time.RFC3339),
+		})
 	}
-	writeJSON(w, http.StatusCreated, map[string]any{
-		"id": rec.ID, "name": rec.Name, "token": secret,
-		"createdAt": rec.CreatedAt.UTC().Format(time.RFC3339),
-	})
 }
 
 // handleRevokeAgentToken revokes one of the caller's tokens. Unknown or

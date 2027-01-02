@@ -150,9 +150,9 @@ Settings (CronJob env, all with defaults in `autodeploy.sh`):
 `BACKUP_RETENTION_COUNT` (30), `REPORT_ISSUE` (567), `DRY_RUN` (false),
 `ROLLOUT_TIMEOUT` (300s), `HEALTH_TIMEOUT_SECONDS` (180),
 `HEALTH_INTERVAL_SECONDS` (10), `HEALTH_REQUIRED_SUCCESSES` (3),
-`BACKUP_VOLATILE_FILES` (`repo-news.json rate-limits.json`: a cache and the
-rate-limit counters, which the app rewrites often, so their checksums may
-change during the copy).
+`BACKUP_VOLATILE_FILES` (`repo-news.json rate-limits.json agent-tokens.json`:
+a cache, the rate-limit counters, and the hashed agent credentials, which the
+app rewrites often, so their checksums may change during the copy).
 
 **Pin-bump PR checks.** `pin-bump.yml` opens and pushes the bot PR with a
 GitHub App installation token when the repository secrets `GH_APP_ID` and

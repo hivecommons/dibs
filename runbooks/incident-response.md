@@ -310,8 +310,11 @@ that idea's clock, so read it as a lower bound on the wait.
    kubectl -n dibs rollout restart deploy/dibs
    ```
 
-3. Review the queue as one of those logins. The admin API takes the Hive Hub
-   session cookie only. Put its value in `HUB_SESSION` without leaving it in
+3. Review the queue as one of those logins. The admin API authenticates like
+   the rest of the private API: the Hive Hub session cookie, or any
+   hub-accepted bearer token (`Authorization: Bearer $(gh auth token)`).
+   Dibs-issued agent tokens are scoped to the MCP endpoint and are rejected
+   here. Put the session value in `HUB_SESSION` without leaving it in
    the shell history (`read -rs HUB_SESSION`), and never paste it into an issue:
 
    ```sh

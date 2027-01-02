@@ -38,14 +38,19 @@ const (
 	OpRefine Op = "refine"
 	// OpEdit is one change to an idea's content, across all the author's ideas.
 	OpEdit Op = "edit"
+	// OpAgentToken is minting or revoking an agent token. The store writes
+	// are cheap but fsynced, so the loop is bounded like every other
+	// persisting write.
+	OpAgentToken Op = "agent_token"
 )
 
 // opNouns completes "You have reached the limit for ...".
 var opNouns = map[Op]string{
-	OpCreate: "new ideas",
-	OpIntake: "uploads and recordings",
-	OpRefine: "AI refinements",
-	OpEdit:   "idea edits",
+	OpCreate:     "new ideas",
+	OpIntake:     "uploads and recordings",
+	OpRefine:     "AI refinements",
+	OpEdit:       "idea edits",
+	OpAgentToken: "agent token changes",
 }
 
 const (
@@ -68,6 +73,9 @@ func DefaultBudgets() map[Op]Budget {
 		OpIntake: {PerHour: 10, PerDay: 30},
 		OpRefine: {PerHour: 10, PerDay: 30},
 		OpEdit:   {PerHour: 20, PerDay: 60},
+		// Minting is a one-time setup action; the cap of 10 active tokens
+		// per owner already bounds the useful work.
+		OpAgentToken: {PerHour: 10, PerDay: 30},
 	}
 }
 

@@ -153,8 +153,8 @@ client at it to submit ideas to Dibs from inside your agent.</p>
 }</code></pre>
 <h2>Token</h2>
 <p>Use a Dibs agent token for anything unattended (cron pollers, saved MCP
-configs): mint one with <code>curl -X POST -H 'Authorization: Bearer $(gh auth
-token)' -d '{"name":"my agent"}' %s</code> — it never expires with your browser
+configs): mint one with <code>curl -X POST -H "Authorization: Bearer $(gh auth
+token)" -d '{"name":"my agent"}' %s</code> — it never expires with your browser
 session and you can revoke it any time. A GitHub token for the account you
 sign in to the hub with (<code>gh auth token</code> prints one) also works.
 Read-only tools work without a token.</p>

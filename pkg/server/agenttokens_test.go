@@ -16,8 +16,9 @@ import (
 // newAgentTokenServer wires the full handler with a fake hub (sessions:
 // "alice-session"→alice; GitHub bearer "alice-gh"→alice) and an agent-token
 // store, so the mint → use → revoke flow runs through the real middleware
-// and CSRF guard.
-func newAgentTokenServer(t *testing.T) http.Handler {
+// and CSRF guard. It returns the fake hub so a test can shape what the hub
+// would accept.
+func newAgentTokenServer(t *testing.T) (http.Handler, *auth.FakeHub) {
 	t.Helper()
 	dir := t.TempDir()
 	st, err := store.New(dir)
@@ -35,16 +36,17 @@ func newAgentTokenServer(t *testing.T) http.Handler {
 	if err != nil {
 		t.Fatalf("agenttoken.New: %v", err)
 	}
+	hub := &auth.FakeHub{
+		Sessions:     map[string]auth.Identity{"alice-session": {Username: "alice", DisplayName: "Alice A"}},
+		BearerTokens: map[string]auth.Identity{"alice-gh": {Username: "alice", DisplayName: "Alice A"}},
+	}
 	return New(Config{
 		BasePath: "",
 		HubURL:   "https://hive.kubestellar.io",
-		Hub: &auth.FakeHub{
-			Sessions:     map[string]auth.Identity{"alice-session": {Username: "alice", DisplayName: "Alice A"}},
-			BearerTokens: map[string]auth.Identity{"alice-gh": {Username: "alice", DisplayName: "Alice A"}},
-		},
-		Deps:    deps.Deps{Store: st, Registry: reg, AgentTokens: tokens},
-		Version: "test-hash",
-	})
+		Hub:      hub,
+		Deps:     deps.Deps{Store: st, Registry: reg, AgentTokens: tokens},
+		Version:  "test-hash",
+	}), hub
 }
 
 func doBearer(t *testing.T, h http.Handler, method, path, token string, body string) *httptest.ResponseRecorder {
@@ -59,7 +61,7 @@ func doBearer(t *testing.T, h http.Handler, method, path, token string, body str
 }
 
 func TestAgentTokenMintedWithBearerCredential(t *testing.T) {
-	h := newAgentTokenServer(t)
+	h, _ := newAgentTokenServer(t)
 
 	// A GitHub bearer token the hub accepts authenticates the minting call
 	// with no session cookie at all — the one-time sign-in that buys an
@@ -85,7 +87,7 @@ func TestAgentTokenMintedWithBearerCredential(t *testing.T) {
 }
 
 func TestAgentTokenIsScopedToMCP(t *testing.T) {
-	h := newAgentTokenServer(t)
+	h, hub := newAgentTokenServer(t)
 
 	rec := doJSON(t, h, http.MethodPost, "/api/agent-tokens", "alice-session", map[string]any{"name": "mine"})
 	if rec.Code != http.StatusCreated {
@@ -96,8 +98,11 @@ func TestAgentTokenIsScopedToMCP(t *testing.T) {
 	}](t, rec).Token
 
 	// An agent token is not a session credential: the private API must
-	// reject it (the hub has never seen it), so a leaked agent token cannot
-	// drive the web surface — offers, settlement, moderation, minting.
+	// reject it, so a leaked agent token cannot drive the web surface —
+	// offers, settlement, moderation, minting. The hub is made to accept
+	// the secret to pin the stronger invariant: the middleware never even
+	// forwards a dibs_ credential to the hub.
+	hub.BearerTokens[secret] = auth.Identity{Username: "alice", DisplayName: "Alice A"}
 	rec = doBearer(t, h, http.MethodGet, "/api/agent-tokens", secret, "")
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("agent token on the private API: status %d, want 401", rec.Code)
@@ -109,7 +114,7 @@ func TestAgentTokenIsScopedToMCP(t *testing.T) {
 }
 
 func TestAgentTokenRevokedThroughTheAPI(t *testing.T) {
-	h := newAgentTokenServer(t)
+	h, _ := newAgentTokenServer(t)
 
 	rec := doJSON(t, h, http.MethodPost, "/api/agent-tokens", "alice-session", map[string]any{"name": "retire me"})
 	if rec.Code != http.StatusCreated {

@@ -98,7 +98,7 @@ deployments also work.
 | Package | Purpose |
 |---|---|
 | `pkg/server` | HTTP server, base-path routing, embedded UI |
-| `pkg/auth` | Auth bridge — validates the hive hub session cookie against the hub |
+| `pkg/auth` | Auth bridge — validates the hive hub session cookie or a hub-accepted bearer token against the hub; Dibs-issued agent tokens never reach it |
 | `pkg/store` | Idea model + JSON file store (atomic writes, no external DB), offer/settlement state machine |
 | `pkg/fsutil` | Shared atomic JSON persistence helper (temp file + rename, mode 0600) used by the file stores |
 | `pkg/api` | Idea CRUD + matching/offer/feed/decide/notification API (author-scoped, private ideas never leak) |
@@ -106,9 +106,10 @@ deployments also work.
 | `pkg/match` | LLM idea↔repo scoring via litellm gateway, cached TLDRs, "✨ Embellish" draft refinement, deterministic keyword fallback |
 | `pkg/settle` | Settlement — prefilled GitHub new-issue URL the ideator files themselves (`ideated` label, 🐝 Dibs footer, URL-length budget) + issue-URL confirmation; legacy token mode. Ideas can target ANY GitHub repo: non-hive targets skip acceptance and their issues carry a "request a hive" growth CTA |
 | `pkg/notify` | In-app notification feed (bell): matches, offers, decisions, issues |
+| `pkg/agenttoken` | Dibs-issued durable credentials for non-interactive clients (MCP endpoint, ingest pollers): hashed-at-rest store with per-owner cap, revocation and retention |
 | `pkg/mcpserver` | Streamable HTTP MCP endpoint exposing Dibs tools (see [Submit ideas from your agent](#submit-ideas-from-your-agent)) |
 | `pkg/intake` | Extracts idea text from uploaded documents or transcribed audio |
-| `pkg/ratelimit` | Per-ideator rolling hour/day budgets for creating, uploading, refining and editing (see [the trust design](docs/idea-intake-trust.md#per-ideator-rate-limits)) |
+| `pkg/ratelimit` | Per-ideator rolling hour/day budgets for creating, uploading, refining, editing and agent-token changes (see [the trust design](docs/idea-intake-trust.md#per-ideator-rate-limits)) |
 | `pkg/game` | Gamification layer — points, levels, badges — recomputed from stored idea state, never a mutable counter |
 | `pkg/catalog` | Builds and searches a separate CNCF project catalog |
 | `pkg/history` | Backfills public GitHub activity for hive-managed repos; persists daily counts for repo index charts |
@@ -136,6 +137,7 @@ deployments also work.
 | `DIBS_RATE_INTAKE_PER_HOUR` / `DIBS_RATE_INTAKE_PER_DAY` | `10` / `30` | Per signed-in user: document/audio uploads and voice recordings allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
 | `DIBS_RATE_REFINE_PER_HOUR` / `DIBS_RATE_REFINE_PER_DAY` | `10` / `30` | Per signed-in user: AI refinements allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
 | `DIBS_RATE_EDIT_PER_HOUR` / `DIBS_RATE_EDIT_PER_DAY` | `20` / `60` | Per signed-in user: edits to an idea's title or body allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
+| `DIBS_RATE_AGENT_TOKEN_PER_HOUR` / `DIBS_RATE_AGENT_TOKEN_PER_DAY` | `10` / `30` | Per signed-in user: agent tokens minted or revoked over `/api/agent-tokens` allowed per rolling hour / 24 h; over it, HTTP 429 with `Retry-After`. `0` = unlimited |
 | `DIBS_INTAKE_MAX_MB` | `25` | Max upload size (MB) accepted for idea-intake file uploads; a non-positive or non-integer value is ignored with a warning log and the default applies |
 | `DIBS_INTAKE_EXTRACT_WORKER` | _(on)_ | Set to `off` to extract uploaded documents in-process instead of in a memory-limited, time-limited child worker (not recommended: crafted documents can then exhaust the server's memory) |
 | `DIBS_STT_URL` | (unset) | Speech-to-text gateway URL; when set, enables voice/audio idea submission |
@@ -238,10 +240,12 @@ Use `Authorization: Bearer <token>`. Which token depends on the client:
 - **Agent token — the default for agents and unattended pollers.** A
   Dibs-issued credential that never expires with a browser session and is
   revoked on its own. Mint one while signed in (the example uses a GitHub
-  token the hub accepts; the raw `hive_hub_user` cookie value works too):
+  token the hub accepts; a browser session works too, but only sent as the
+  actual `hive_hub_user` cookie — its raw value in the `Authorization`
+  header is rejected, the bearer path verifies hub-accepted tokens only):
 
   ```sh
-  curl -X POST -H 'Authorization: Bearer $(gh auth token)' \
+  curl -X POST -H "Authorization: Bearer $(gh auth token)" \
     -d '{"name":"nightly poller"}' \
     https://dibs.hivecommons.dev/api/agent-tokens
   ```
@@ -258,10 +262,11 @@ Use `Authorization: Bearer <token>`. Which token depends on the client:
   bearer tokens for registered hub users.
 - **Hub session cookie value — last resort for interactive use.** Copy the
   raw `hive_hub_user` cookie value from your browser after signing in at
-  `https://hive.hivecommons.dev`; Dibs falls back to verifying that value
-  through the same hub `whoami` cookie flow used by the web UI. It stops
-  working when the hub session ends, which is exactly why anything
-  unattended should carry an agent token instead.
+  `https://hive.hivecommons.dev`; the MCP endpoint falls back to verifying
+  that value through the same hub `whoami` cookie flow used by the web UI
+  (the REST API does not — there the session has to travel as the actual
+  cookie). It stops working when the hub session ends, which is exactly why
+  anything unattended should carry an agent token instead.
 
 In Chrome/Edge: open DevTools → Application → Cookies →
 `https://hive.hivecommons.dev` (or `https://dibs.hivecommons.dev`) → copy the

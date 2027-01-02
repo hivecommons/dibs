@@ -4,11 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/hivecommons/dibs/pkg/agenttoken"
+	"github.com/hivecommons/dibs/pkg/ratelimit"
 )
 
 // stubAgentTokens stubs the AgentTokenStore seam for error-arm tests.
@@ -50,22 +50,13 @@ func newAgentTokenFixture(t *testing.T) (*API, *http.ServeMux, *agenttoken.Store
 	return a, mux, tokens
 }
 
-func decodeJSON(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
-	t.Helper()
-	var body map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("response is not JSON: %v\n%s", err, rec.Body.String())
-	}
-	return body
-}
-
 func mustCreateAgentToken(t *testing.T, mux *http.ServeMux, user, name string) (map[string]any, string) {
 	t.Helper()
 	rec := do(t, mux, ident(user), http.MethodPost, "/api/agent-tokens", `{"name":"`+name+`"}`)
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("create for %s: status %d body %s", user, rec.Code, rec.Body.String())
 	}
-	body := decodeJSON(t, rec)
+	body := decodeBody[map[string]any](t, rec)
 	secret, _ := body["token"].(string)
 	if secret == "" {
 		t.Fatalf("create response missing secret: %v", body)
@@ -89,7 +80,7 @@ func TestCreateAgentToken(t *testing.T) {
 	if rec.Code != http.StatusCreated {
 		t.Fatalf("status = %d, body %s", rec.Code, rec.Body.String())
 	}
-	body := decodeJSON(t, rec)
+	body := decodeBody[map[string]any](t, rec)
 	secret, _ := body["token"].(string)
 	if !strings.HasPrefix(secret, agenttoken.TokenPrefix) {
 		t.Fatalf("response missing secret: %v", body)
@@ -291,5 +282,36 @@ func TestAgentTokenRoutesBehindBasePath(t *testing.T) {
 	rec = do(t, mux, ident("alice"), http.MethodGet, "/ideas/api/agent-tokens", "")
 	if rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "prefixed") {
 		t.Fatalf("prefixed list: status %d body %s", rec.Code, rec.Body.String())
+	}
+}
+
+// The persisting agent-token writes are budgeted like every other write
+// route: over the limit, mint and revoke answer 429 before touching the
+// store, and the listing stays free.
+func TestAgentTokenWritesRateLimited(t *testing.T) {
+	a, mux, _ := newAgentTokenFixture(t)
+	l, err := ratelimit.New(t.TempDir(), map[ratelimit.Op]ratelimit.Budget{
+		ratelimit.OpAgentToken: {PerHour: 1, PerDay: 1},
+	})
+	if err != nil {
+		t.Fatalf("ratelimit.New: %v", err)
+	}
+	a.Limiter = l
+
+	rec := do(t, mux, ident("alice"), http.MethodPost, "/api/agent-tokens", `{"name":"first"}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("first mint: status %d body %s", rec.Code, rec.Body.String())
+	}
+	rec = do(t, mux, ident("alice"), http.MethodPost, "/api/agent-tokens", `{"name":"second"}`)
+	want429(t, rec)
+
+	// Revocation shares the same budget, so the mint+revoke loop is bounded.
+	rec = do(t, mux, ident("alice"), http.MethodDelete, "/api/agent-tokens/whatever", "")
+	want429(t, rec)
+
+	// The read-only listing is not budgeted.
+	rec = do(t, mux, ident("alice"), http.MethodGet, "/api/agent-tokens", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("list: status %d body %s", rec.Code, rec.Body.String())
 	}
 }

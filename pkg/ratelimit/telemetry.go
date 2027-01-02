@@ -8,7 +8,7 @@ import (
 )
 
 // ops lists every Op in a stable order.
-var ops = []Op{OpCreate, OpIntake, OpRefine, OpEdit}
+var ops = []Op{OpCreate, OpIntake, OpRefine, OpEdit, OpAgentToken}
 
 // limitedCounter counts refused attempts per operation since process start.
 type limitedCounter struct {

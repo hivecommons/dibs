@@ -8,6 +8,8 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+
+	"github.com/hivecommons/dibs/pkg/agenttoken"
 )
 
 // fakeHubServer stands up an httptest hub implementing the whoami contract.
@@ -234,6 +236,25 @@ func TestMiddlewareBadBearerRejected(t *testing.T) {
 
 	if rec.Code != http.StatusUnauthorized {
 		t.Fatalf("status = %d, want 401", rec.Code)
+	}
+}
+
+// An agent token must fail closed on the private API even when the hub would
+// accept it: the secret is scoped to the MCP endpoint and is never forwarded
+// anywhere else (hivecommons/dibs#926), so the bearer path may not even ask
+// the hub about it.
+func TestMiddlewareAgentTokenNeverForwarded(t *testing.T) {
+	secret := agenttoken.TokenPrefix + "would-be-accepted"
+	hub := &FakeHub{BearerTokens: map[string]Identity{secret: {Username: "alice"}}}
+	mw := newTestMiddleware(hub)
+
+	req := httptest.NewRequest("GET", "/ideas/api/agent-tokens", nil)
+	req.Header.Set("Authorization", "Bearer "+secret)
+	rec := httptest.NewRecorder()
+	mw.Wrap(echoIdentity()).ServeHTTP(rec, req)
+
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401: a dibs_ secret must not reach the hub", rec.Code)
 	}
 }
 
