@@ -4,86 +4,41 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"net/http"
-	"net/url"
 	"strconv"
 	"strings"
-	"time"
 
+	"github.com/hivecommons/dibs/pkg/forge"
 	"github.com/hivecommons/dibs/pkg/store"
 )
 
 // FiledIssue is what settlement needs to know about the issue an ideator
-// says they filed: who opened it, when, and whether it is really an issue.
-type FiledIssue struct {
-	// Author is the GitHub login that opened the issue.
-	Author    string
-	CreatedAt time.Time
-	// PullRequest is true when the number resolves to a pull request; the
-	// issues endpoint returns those too.
-	PullRequest bool
-	// Body is the issue text, checked for the IdeaMarker the launch footer
-	// carries when no GitHub login is available to compare.
-	Body string
-}
+// says they filed: who opened it, when, and whether it is really an issue
+// (see forge.FiledIssue, which every forge's read returns).
+type FiledIssue = forge.FiledIssue
 
-// ErrIssueNotFound means GitHub has no such issue on that repo (404/410).
-var ErrIssueNotFound = errors.New("settle: issue not found on GitHub")
+// ErrIssueNotFound means the filing forge has no such issue on that repo.
+var ErrIssueNotFound = forge.ErrIssueNotFound
 
-// IssueLookup fetches an issue's attribution facts from GitHub.
+// IssueLookup fetches an issue's attribution facts from its forge.
 type IssueLookup interface {
 	GetIssue(ctx context.Context, repoID string, number int) (*FiledIssue, error)
 }
 
 // IssueNumber extracts the trailing issue number from an already-validated
-// github.com/{org}/{repo}/issues/{N} URL (see ValidateIssueURL).
+// issue URL on the idea's forge (see ValidateIssueURL).
 func IssueNumber(raw string) (int, error) {
-	u, err := url.Parse(strings.TrimSpace(raw))
+	f, err := forge.ForURL(raw)
 	if err != nil {
-		return 0, fmt.Errorf("settle: not a valid URL: %w", err)
+		return 0, err
 	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) != 4 {
-		return 0, fmt.Errorf("settle: not an issue URL")
-	}
-	return parseIssueNumber(parts[3])
+	_, n, err := f.ParseIssueURL(strings.TrimSpace(raw))
+	return n, err
 }
 
-// parseIssueNumber accepts only the canonical spelling of a positive issue
-// number: plain digits, no sign and no leading zeros. strconv.Atoi alone
-// would also accept "+5" and "05", letting one issue wear several URLs.
-func parseIssueNumber(seg string) (int, error) {
-	n, err := strconv.Atoi(seg)
-	if err != nil || n <= 0 || seg != strconv.Itoa(n) {
-		return 0, fmt.Errorf("settle: %q is not an issue number", seg)
-	}
-	return n, nil
-}
-
-// GetIssue implements IssueLookup against api.github.com. It works without a
-// token (public repos, GitHub's anonymous rate limit); the token is sent
-// when configured.
+// GetIssue implements IssueLookup through the GitHub forge's read, so the
+// issue lookup carries this client's token, API base and HTTP client.
 func (c *HTTPClient) GetIssue(ctx context.Context, repoID string, number int) (*FiledIssue, error) {
-	var got struct {
-		User struct {
-			Login string `json:"login"`
-		} `json:"user"`
-		CreatedAt   time.Time       `json:"created_at"`
-		PullRequest *map[string]any `json:"pull_request,omitempty"`
-		Body        string          `json:"body"`
-	}
-	status, err := c.do(ctx, http.MethodGet, "/repos/"+repoID+"/issues/"+strconv.Itoa(number), nil, &got)
-	if err != nil {
-		return nil, err
-	}
-	switch status {
-	case http.StatusOK:
-		return &FiledIssue{Author: got.User.Login, CreatedAt: got.CreatedAt, PullRequest: got.PullRequest != nil, Body: got.Body}, nil
-	case http.StatusNotFound, http.StatusGone:
-		return nil, ErrIssueNotFound
-	default:
-		return nil, fmt.Errorf("settle: fetching issue %s#%d: status %d", repoID, number, status)
-	}
+	return c.gh().GetIssue(ctx, repoID, number)
 }
 
 // githubLogin returns the GitHub login behind an idea author key, or false
@@ -101,10 +56,17 @@ func githubLogin(author string) (string, bool) {
 // VerifyFiledIssue checks that issue is one the ideator could have filed for
 // idea through the launch flow: a real issue (not a pull request), opened no
 // earlier than the idea itself, and tied to the ideator — opened by the
-// same login when they signed in with GitHub, or otherwise carrying the
-// IdeaMarker the launch footer embeds for this idea. A pasted URL that
-// fails these checks is somebody else's issue, and settling against it
-// would credit the ideator on the public wall for work that is not theirs.
+// same login when they signed in with GitHub AND the issue was filed on
+// GitHub, and otherwise carrying the IdeaMarker the launch footer embeds
+// for this idea. A pasted URL that fails these checks is somebody else's
+// issue, and settling against it would credit the ideator on the public
+// wall for work that is not theirs.
+//
+// The check is forge-neutral: on a forge other than GitHub (issue.MarkerOnly)
+// there is no login comparable to the ideator's GitHub identity, so
+// attribution rests on the IdeaMarker alone (design D2); only the idea's
+// author can complete the confirm step, which is what keeps a constructed
+// marker from letting anyone else settle the idea.
 func VerifyFiledIssue(issue *FiledIssue, idea *store.Idea) error {
 	if issue == nil {
 		return errors.New("settle: no issue to verify")
@@ -117,11 +79,13 @@ func VerifyFiledIssue(issue *FiledIssue, idea *store.Idea) error {
 	}
 	login, ok := githubLogin(idea.Author)
 	switch {
-	case ok && !strings.EqualFold(login, issue.Author):
+	case ok && !issue.MarkerOnly && !strings.EqualFold(login, issue.Author):
 		return fmt.Errorf("settle: the issue was not opened by @%s", login)
-	case !ok && !HasIdeaMarker(issue.Body, idea.ID):
-		// No GitHub login to compare: without the marker any issue on the
-		// repo filed after the idea would be claimable.
+	case (!ok || issue.MarkerOnly) && !HasIdeaMarker(issue.Body, idea.ID):
+		// No comparable login — the ideator signed in another way, or the
+		// issue was filed on a forge whose logins cannot be compared with
+		// a GitHub identity — so without the marker any issue on the repo
+		// filed after the idea would be claimable.
 		return errors.New("settle: the issue does not carry this idea's Dibs marker — file it from the launch step, or add the marker line from the launch body to the issue")
 	}
 	return nil
@@ -129,7 +93,7 @@ func VerifyFiledIssue(issue *FiledIssue, idea *store.Idea) error {
 
 // FakeIssueLookup is an in-memory IssueLookup for tests: Issues is keyed by
 // "org/repo#N"; unknown keys report ErrIssueNotFound. Err, when set, is
-// returned for every call (a GitHub outage).
+// returned for every call (a forge outage).
 type FakeIssueLookup struct {
 	Issues map[string]FiledIssue
 	Err    error

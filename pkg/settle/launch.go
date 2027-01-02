@@ -2,16 +2,21 @@ package settle
 
 // This file is the DEFAULT settlement flow — Dibs as pure matchmaker.
 // Instead of opening the issue server-side, Dibs hands the ideator a
-// prefilled GitHub new-issue URL; they file it with their OWN GitHub
-// account, so GitHub natively attributes the issue to them. Dibs then
-// records the issue URL the ideator pastes back
+// prefilled new-issue URL on the target repo's forge; they file it with
+// their OWN account, so the forge natively attributes the issue to them.
+// Dibs then records the issue URL the ideator pastes back
 // (accepted → issue_launched → settled).
+//
+// The URL building, URL parsing and repo-ID shape rules live in the forge
+// layer (pkg/forge, decisions D1–D3 in docs/forge-and-repo-coverage.md);
+// only the forge-neutral text assembly — footers, the IdeaMarker and the
+// truncation note — stays here.
 
 import (
 	"fmt"
-	"net/url"
-	"regexp"
 	"strings"
+
+	"github.com/hivecommons/dibs/pkg/forge"
 )
 
 // Footer is the attribution line issues filed on HIVE-MANAGED repos end
@@ -73,9 +78,10 @@ func stripTrailingMarker(body string) string {
 	return body
 }
 
-// MaxIssueURLLen is the budget for a prefilled new-issue URL. Browsers and
-// GitHub tolerate roughly 8k characters; stay safely under it.
-const MaxIssueURLLen = 7500
+// MaxIssueURLLen is the prefilled new-issue URL budget, kept for callers
+// that reason about truncation; the per-forge limit a settlement actually
+// uses comes from forge.Forge.NewIssueURL.
+const MaxIssueURLLen = forge.MaxIssueURLLen
 
 // truncationNote is appended (before the footer) when the body had to be
 // cut to fit the URL budget.
@@ -105,11 +111,11 @@ func LaunchBodyFor(body string, hiveManaged bool, ideaID string) string {
 	return body + footerBlockFor(hiveManaged, ideaID)
 }
 
-// NewIssueURL builds the prefilled GitHub new-issue URL for repoID
-// ("org/name") with the ideated label. When the encoded URL would exceed
-// MaxIssueURLLen the body is truncated rune-safely (a note and the footer
-// matching hiveManaged are preserved) and truncated=true — callers should
-// then offer the full body via copy-to-clipboard.
+// NewIssueURL builds the prefilled new-issue URL for repoID with the
+// ideated label. When the encoded URL would exceed the forge's URL-length
+// limit the body is truncated rune-safely (a note and the footer matching
+// hiveManaged are preserved) and truncated=true — callers should then offer
+// the full body via copy-to-clipboard.
 func NewIssueURL(repoID, title, body string, hiveManaged bool) (issueURL string, truncated bool) {
 	return NewIssueURLFor(repoID, title, body, hiveManaged, "")
 }
@@ -118,16 +124,14 @@ func NewIssueURL(repoID, title, body string, hiveManaged bool) (issueURL string,
 // IdeaMarker for ideaID (omitted when empty), so a shortened body still
 // identifies the idea it was filed for.
 func NewIssueURLFor(repoID, title, body string, hiveManaged bool, ideaID string) (issueURL string, truncated bool) {
-	build := func(b string) string {
-		q := url.Values{}
-		q.Set("title", title)
-		q.Set("body", b)
-		q.Set("labels", Label)
-		return "https://github.com/" + repoID + "/issues/new?" + q.Encode()
-	}
-	full := build(body)
-	if len(full) <= MaxIssueURLLen {
+	f := forgeFor(repoID)
+	full, limit := f.NewIssueURL(repoID, title, body, []string{Label})
+	if len(full) <= limit {
 		return full, false
+	}
+	build := func(b string) string {
+		u, _ := f.NewIssueURL(repoID, title, b, []string{Label})
+		return u
 	}
 	tail := truncationNote + footerBlockFor(hiveManaged, ideaID)
 	runes := []rune(body)
@@ -135,7 +139,7 @@ func NewIssueURLFor(repoID, title, body string, hiveManaged bool, ideaID string)
 	lo, hi := 0, len(runes)
 	for lo < hi {
 		mid := (lo + hi + 1) / 2
-		if len(build(string(runes[:mid])+"…"+tail)) <= MaxIssueURLLen {
+		if len(build(string(runes[:mid])+"…"+tail)) <= limit {
 			lo = mid
 		} else {
 			hi = mid - 1
@@ -144,45 +148,45 @@ func NewIssueURLFor(repoID, title, body string, hiveManaged bool, ideaID string)
 	return build(string(runes[:lo]) + "…" + tail), true
 }
 
-// ValidateIssueURL checks that raw is a real GitHub issue URL on repoID —
-// https://github.com/{org}/{repo}/issues/{N} — the shape the ideator pastes
-// back to confirm they filed the issue.
+// forgeFor resolves repoID's forge for URL building. A repo ID that
+// resolves to no forge keeps today's behaviour — the GitHub URL built from
+// the raw string — because every TargetRepo is validated at offer time or
+// registry-synced before it is stored, so an unresolvable ID cannot reach
+// here through the API.
+func forgeFor(repoID string) forge.Forge {
+	if f, err := forge.Resolve(repoID); err == nil {
+		return f
+	}
+	return &forge.GitHub{}
+}
+
+// ValidateIssueURL checks that raw is a real issue URL on repoID's forge —
+// on GitHub, https://github.com/{org}/{repo}/issues/{N} — the shape the
+// ideator pastes back to confirm they filed the issue. A URL on any host
+// Dibs does not know is rejected by forge resolution (the D3 host check).
 func ValidateIssueURL(raw, repoID string) error {
-	raw = strings.TrimSpace(raw)
-	u, err := url.Parse(raw)
+	f, err := forge.ForURL(raw)
 	if err != nil {
-		return fmt.Errorf("settle: not a valid URL: %w", err)
-	}
-	if u.Scheme != "https" {
-		return fmt.Errorf("settle: issue URL must use https")
-	}
-	host := strings.ToLower(u.Hostname())
-	if host != "github.com" && host != "www.github.com" {
-		return fmt.Errorf("settle: issue URL must be on github.com")
-	}
-	parts := strings.Split(strings.Trim(u.Path, "/"), "/")
-	if len(parts) != 4 || parts[2] != "issues" {
-		return fmt.Errorf("settle: expected an URL like https://github.com/%s/issues/<number>", repoID)
-	}
-	if !strings.EqualFold(parts[0]+"/"+parts[1], repoID) {
-		return fmt.Errorf("settle: issue URL is not on the accepting repo %s", repoID)
-	}
-	if _, err := parseIssueNumber(parts[3]); err != nil {
 		return err
+	}
+	got, _, err := f.ParseIssueURL(strings.TrimSpace(raw))
+	if err != nil {
+		return err
+	}
+	if !strings.EqualFold(got, repoID) {
+		return fmt.Errorf("settle: issue URL is not on the accepting repo %s", repoID)
 	}
 	return nil
 }
 
-// repoIDPattern approximates GitHub's "org/name" shape: owners are
-// alphanumeric with hyphens (max 39 chars); repo names add dots and
-// underscores (max 100 chars).
-var repoIDPattern = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9-]{0,38}/[A-Za-z0-9._-]{1,100}$`)
-
-// ValidateRepoID checks that repoID looks like a real GitHub "org/name" —
-// the shape required when an ideator targets an EXTERNAL (non-hive) repo.
+// ValidateRepoID checks that repoID is well-formed for its forge — on
+// GitHub, the "org/name" shape required when an ideator targets an
+// EXTERNAL (non-hive) repo. A repo ID naming an unknown forge host is
+// rejected by forge resolution (the D3 host check).
 func ValidateRepoID(repoID string) error {
-	if repoIDPattern.MatchString(repoID) {
-		return nil
+	f, err := forge.Resolve(repoID)
+	if err != nil {
+		return err
 	}
-	return fmt.Errorf("settle: %q is not a GitHub repo — use the org/repo format", repoID)
+	return f.ValidateRepoID(repoID)
 }
